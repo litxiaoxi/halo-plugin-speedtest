@@ -1,0 +1,84 @@
+apiVersion: v1alpha1
+kind: Setting
+metadata:
+  name: plugin-speedtest-settings
+spec:
+  forms:
+    - group: basic
+      label: 测速设置
+      formSchema:
+        - $formkit: checkbox
+          name: publicEnabled
+          label: 启用公共测速页
+          value: false
+          help: 开启后访客可访问 /speedtest。默认关闭，避免匿名上传接口被滥用。
+        - $formkit: number
+          name: testDurationSeconds
+          label: 单次测试时长（秒）
+          value: 10
+          min: 5
+          max: 30
+          step: 1
+          validation: required
+          help: 下载和上传阶段各自持续的时间。
+        - $formkit: number
+          name: connections
+          label: 并发连接数
+          value: 4
+          min: 1
+          max: 8
+          step: 1
+          validation: required
+          help: 浏览器同时发起的下载/上传连接数。移动端会自动降低。
+        - $formkit: number
+          name: maxDownloadMiB
+          label: 单请求下载上限（MiB）
+          value: 64
+          min: 1
+          max: 512
+          step: 1
+          validation: required
+        - $formkit: number
+          name: maxUploadMiB
+          label: 单请求上传上限（MiB）
+          value: 16
+          min: 1
+          max: 128
+          step: 1
+          validation: required
+          help: 需确保反向代理的 client_max_body_size 大于此值。
+        - $formkit: number
+          name: maxConcurrentPerIp
+          label: 每 IP 并发流上限
+          value: 8
+          min: 1
+          max: 16
+          step: 1
+          validation: required
+          help: 服务端会自动保证该值不小于并发连接数。
+        - $formkit: number
+          name: maxBytesPerMinuteMiB
+          label: 每 IP 每分钟字节预算（MiB）
+          value: 4096
+          min: 256
+          max: 20480
+          step: 256
+          validation: required
+          help: 下载和上传共用此预算。1Gbps 下完整测试约消耗 2.5GiB。
+        - $formkit: number
+          name: maxRequestsPerMinutePerIp
+          label: 每 IP 每分钟请求上限
+          value: 1200
+          min: 120
+          max: 6000
+          step: 120
+          validation: required
+          help: 限制 ping 和分块请求的总频率。
+        - $formkit: number
+          name: globalMaxStreams
+          label: 全站并发流上限
+          value: 64
+          min: 8
+          max: 256
+          step: 8
+          validation: required

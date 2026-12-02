@@ -1,0 +1,11 @@
+apiVersion: plugin.halo.run/v1alpha1
+kind: ReverseProxy
+metadata:
+  name: plugin-speedtest-assets
+rules:
+  - path: /speedtest/**
+    file:
+      directory: static/speedtest
+  - path: /ui/**
+    file:
+      directory: ui

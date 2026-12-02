@@ -1,0 +1,21 @@
+apiVersion: plugin.halo.run/v1alpha1
+kind: Plugin
+metadata:
+  name: plugin-speedtest
+spec:
+  enabled: true
+  requires: ">=2.27.0"
+  author:
+    name: Litx
+    website: https://litx.cn
+  logo: logo.svg
+  configMapName: plugin-speedtest-configmap
+  settingName: plugin-speedtest-settings
+  homepage: https://github.com/litxiaoxi/halo-plugin-speedtest
+  repo: https://github.com/litxiaoxi/halo-plugin-speedtest
+  issues: https://github.com/litxiaoxi/halo-plugin-speedtest/issues
+  displayName: "网络测速"
+  description: "测量访客浏览器与 Halo 服务器之间的下载、上传、延迟和抖动。公共页独立于站点主题，默认关闭，开启后按 IP 限流。"
+  license:
+    - name: "GPL-3.0"
+      url: "https://github.com/litxiaoxi/halo-plugin-speedtest/blob/main/LICENSE"

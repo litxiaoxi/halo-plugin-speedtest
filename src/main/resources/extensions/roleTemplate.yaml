@@ -1,0 +1,32 @@
+apiVersion: v1alpha1
+kind: Role
+metadata:
+  name: role-template-speedtest-anonymous
+  labels:
+    halo.run/role-template: "true"
+    halo.run/hidden: "true"
+    rbac.authorization.halo.run/aggregate-to-anonymous: "true"
+rules:
+  - apiGroups: ["api.speedtest.litx.cn"]
+    resources: ["ping", "download", "config"]
+    verbs: ["get", "list"]
+  - apiGroups: ["api.speedtest.litx.cn"]
+    resources: ["upload"]
+    verbs: ["create"]
+---
+apiVersion: v1alpha1
+kind: Role
+metadata:
+  name: role-template-speedtest-view
+  labels:
+    halo.run/role-template: "true"
+    rbac.authorization.halo.run/aggregate-to-super-role: "true"
+  annotations:
+    rbac.authorization.halo.run/module: "网络测速"
+    rbac.authorization.halo.run/display-name: "网络测速查看"
+    rbac.authorization.halo.run/ui-permissions: |
+      ["plugin:speedtest:view"]
+rules:
+  - apiGroups: ["console.api.speedtest.litx.cn"]
+    resources: ["status"]
+    verbs: ["get", "list"]

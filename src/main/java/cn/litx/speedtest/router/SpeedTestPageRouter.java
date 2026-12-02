@@ -14,8 +14,8 @@ import org.springframework.web.reactive.function.server.ServerResponse;
 import reactor.core.publisher.Mono;
 
 /**
- * Public standalone page. This route deliberately bypasses Halo's theme
- * rendering so the page looks identical on every site.
+ * Public and console-facing standalone speed test pages. Both bypass Halo's
+ * theme rendering so the page looks identical on every site.
  */
 @Component
 @RequiredArgsConstructor
@@ -27,20 +27,31 @@ public class SpeedTestPageRouter {
     @Bean
     RouterFunction<ServerResponse> speedTestPageRouterFunction() {
         return RouterFunctions.route()
-            .GET("/speedtest", this::page)
+            .GET("/speedtest", this::publicPage)
+            .GET("/speedtest/console", this::consolePage)
             .build();
     }
 
-    private Mono<ServerResponse> page(ServerRequest request) {
+    private Mono<ServerResponse> publicPage(ServerRequest request) {
         return settingsService.current().flatMap(settings -> {
             if (!settings.publicEnabled()) {
                 return ServerResponse.notFound().build();
             }
-            return ServerResponse.ok()
-                .contentType(MediaType.parseMediaType("text/html;charset=UTF-8"))
-                .header(HttpHeaders.CACHE_CONTROL, "no-store, no-cache, must-revalidate")
-                .header("X-Robots-Tag", "noindex")
-                .bodyValue(pageRenderer.html());
+            return htmlResponse(pageRenderer.publicHtml());
         });
+    }
+
+    private Mono<ServerResponse> consolePage(ServerRequest request) {
+        // The shell contains no sensitive data; the console API below it
+        // enforces authentication and plugin permissions.
+        return htmlResponse(pageRenderer.consoleHtml());
+    }
+
+    private Mono<ServerResponse> htmlResponse(String html) {
+        return ServerResponse.ok()
+            .contentType(MediaType.parseMediaType("text/html;charset=UTF-8"))
+            .header(HttpHeaders.CACHE_CONTROL, "no-store, no-cache, must-revalidate")
+            .header("X-Robots-Tag", "noindex")
+            .bodyValue(html);
     }
 }

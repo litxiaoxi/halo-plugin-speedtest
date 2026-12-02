@@ -1,5 +1,6 @@
 package cn.litx.speedtest.endpoint;
 
+import cn.litx.speedtest.service.SpeedTestApiHandler;
 import cn.litx.speedtest.service.SpeedTestSettingsService;
 import cn.litx.speedtest.support.PluginInfo;
 import cn.litx.speedtest.vo.SpeedTestConsoleStatus;
@@ -18,7 +19,8 @@ import run.halo.app.extension.GroupVersion;
 import run.halo.app.infra.ExternalLinkProcessor;
 
 /**
- * Console status endpoint used by the management page.
+ * Console speed test API. These endpoints stay available to authorized
+ * administrators even when the public page is disabled.
  */
 @Component
 @RequiredArgsConstructor
@@ -28,6 +30,7 @@ public class ConsoleSpeedTestEndpoint implements CustomEndpoint {
         GroupVersion.parseAPIVersion("console.api.speedtest.litx.cn/v1alpha1");
 
     private final SpeedTestSettingsService settingsService;
+    private final SpeedTestApiHandler handler;
     private final ExternalLinkProcessor externalLinkProcessor;
     private final PluginInfo pluginInfo;
 
@@ -35,6 +38,10 @@ public class ConsoleSpeedTestEndpoint implements CustomEndpoint {
     public RouterFunction<ServerResponse> endpoint() {
         return RouterFunctions.route()
             .GET("/status", this::status)
+            .GET("/config", request -> handler.config(request, false))
+            .GET("/ping", request -> handler.ping(request, false))
+            .GET("/download", request -> handler.download(request, false))
+            .POST("/upload", request -> handler.upload(request, false))
             .build();
     }
 

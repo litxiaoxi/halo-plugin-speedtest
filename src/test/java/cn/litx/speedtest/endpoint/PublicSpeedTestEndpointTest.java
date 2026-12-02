@@ -2,6 +2,7 @@ package cn.litx.speedtest.endpoint;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import cn.litx.speedtest.service.SpeedTestApiHandler;
 import cn.litx.speedtest.service.SpeedTestRateLimiter;
 import cn.litx.speedtest.service.SpeedTestSettingsService;
 import cn.litx.speedtest.support.PluginInfo;
@@ -118,12 +119,13 @@ class PublicSpeedTestEndpointTest {
         SpeedTestRateLimiter rateLimiter = new SpeedTestRateLimiter(
             Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC)
         );
-        PublicSpeedTestEndpoint endpoint = new PublicSpeedTestEndpoint(
+        SpeedTestApiHandler handler = new SpeedTestApiHandler(
             settingsService,
             rateLimiter,
             new RandomChunkFactory(),
             new PluginInfo("plugin-speedtest", "1.0.0")
         );
+        PublicSpeedTestEndpoint endpoint = new PublicSpeedTestEndpoint(handler);
         RouterFunction<ServerResponse> router = endpoint.endpoint();
         return WebTestClient.bindToRouterFunction(router)
             .configureClient()

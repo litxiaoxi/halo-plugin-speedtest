@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 日期 | 2026-12-02 |
-| 插件版本 | `1.0.0` |
+| 插件版本 | `1.0.2` |
 | Halo | 2.27.3 |
 | Java | 21.0.9 |
 | 浏览器 | Playwright Chromium（桌面 1440×960，移动 390×844） |
@@ -45,6 +45,10 @@ java -jar halo-2.27.3.jar --server.port=8098 --halo.work-dir=<work-dir>
 | 控制台 UI 资源 `/plugins/plugin-speedtest/assets/ui/ui-plugin.json` 可访问 | 通过 |
 | 匿名访问 `config/ping/download/upload` | 通过 |
 | 控制台菜单“系统 → 网络测速”可见 | 通过 |
+| 控制台测速页与 `/speedtest` 使用同一套测速 UI | 通过 |
+| 公共页关闭时，控制台测速页仍可完成完整测速 | 通过 |
+| 公共页关闭时，匿名 `/speedtest` 与公共 API 返回 404 | 通过 |
+| 控制台 `config/ping/download/upload` API 可用 | 通过 |
 | 控制台状态 API 返回配置和公共 URL | 通过 |
 | 桌面端完整测速（延迟/下载/上传） | 通过 |
 | 移动端完整测速、无横向溢出 | 通过 |
@@ -58,6 +62,13 @@ java -jar halo-2.27.3.jar --server.port=8098 --halo.work-dir=<work-dir>
 - 延迟：约 7.3 ms
 - 抖动：约 0.5 ms
 
+公共页关闭时，控制台 iframe 测速示例：
+
+- 下载：约 3,411 Mbps
+- 上传：约 2,919 Mbps
+- 延迟：约 13.8 ms
+- 抖动：约 1.2 ms
+
 > 回环速度不代表真实网络性能，仅用于验证流程与 UI。
 
 ## 3. 发现并修复的问题
@@ -66,7 +77,7 @@ java -jar halo-2.27.3.jar --server.port=8098 --halo.work-dir=<work-dir>
 |---|---|---|
 | 匿名 GET 接口 302 到登录页 | Halo 将无资源名的 GET 映射为 `list`，RoleTemplate 只授予 `get` | 匿名与控制台 RoleTemplate 同时授予 `get` 和 `list` |
 | 控制台插件 UI 404 | `ReverseProxy` 使用 `path: /**` 遮蔽了 `/assets/ui/**` | 公共页与控制台 UI 分别使用 `/speedtest/**`、`/ui/**` 两条规则 |
-| 控制台菜单不显示 | `menu.group` 使用了显示名“工具”，且会新增重复分组 | 改用分组 ID `system`，管理页放入“系统” |
+| 控制台菜单不显示 | `menu.group` 使用了显示名“工具”，且会新增重复分组 | 改用分组 ID `system`，测速页放入“系统” |
 | 大数字溢出环形进度 | 5 位 Mbps 数值字号过大 | 缩小字号并增大环形尺寸 |
 | 升级后新 ReverseProxy 规则未生效 | Halo 插件升级不刷新 ReverseProxy 路由缓存 | 文档提示升级后重启 Halo |
 

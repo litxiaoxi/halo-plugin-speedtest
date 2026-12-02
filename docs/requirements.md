@@ -19,7 +19,7 @@ Halo 站点管理员需要一个直接测量“访客浏览器 ↔ Halo 服务�
 **核心目标**
 
 1. 访客可测量下载带宽、上传带宽、往返延迟、抖动。
-2. 管理员可在控制台查看状态、调整参数、打开公共测速页。
+2. 管理员可在控制台直接测速，即使公共测速页未启用；参数调整仍在插件设置中完成。
 3. 公共页是独立完整页面，不依赖站点主题，适配任意 Halo 主题。
 4. 默认安全：公共页默认关闭，开启后按 IP 限流限额，避免匿名上传被滥用。
 5. 结果只在当前页面展示，不落库，降低隐私与存储负担。
@@ -38,9 +38,9 @@ Halo 站点管理员需要一个直接测量“访客浏览器 ↔ Halo 服务�
 | 模块 | 内容 |
 |---|---|
 | 公共测速页 | `/speedtest` 独立页面，延迟/抖动/下载/上传 |
-| 控制台管理页 | 状态、配置摘要、公共页入口、代理提示 |
+| 控制台测速页 | 与公共页相同的完整测速界面，公共页关闭时管理员仍可使用 |
 | 公共 API | `ping`、`download`、`upload`、`config` |
-| 控制台 API | `status` |
+| 控制台 API | `status`、`config`、`ping`、`download`、`upload` |
 | 插件设置 | 开关、时长、并发、大小上限、限流参数 |
 | 安全 | 匿名权限、按 IP 限流、并发上限、大小上限 |
 | 运维文档 | nginx/CDN 配置、故障排查 |
@@ -51,7 +51,6 @@ Halo 站点管理员需要一个直接测量“访客浏览器 ↔ Halo 服务�
 - 多测速节点、多服务器选择。
 - UDP 丢包、路由追踪、ISP/GeoIP 查询。
 - 登录用户/访问口令模式。
-- 控制台内嵌测速引擎。
 - 主题布局适配、主题 CSS 变量复用。
 - 定时自动测速、公开结果分享页。
 - WebSocket/WebTransport 测速。
@@ -63,13 +62,13 @@ Halo 站点管理员需要一个直接测量“访客浏览器 ↔ Halo 服务�
 | 角色 | 场景 |
 |---|---|
 | 站点访客 | 打开 `/speedtest`，一键测试自己到站点的网络质量 |
-| 站点管理员 | 在控制台开启/关闭公共页，调整时长与限额，复制公共页链接 |
+| 站点管理员 | 在控制台直接测速，在插件设置中开启/关闭公共页、调整时长与限额 |
 | 运维人员 | 通过 nginx/CDN 配置与故障提示，排查上传失败、测速偏低等问题 |
 
 **典型流程**
 
 1. 管理员安装插件，进入插件设置，开启公共测速页并保存。
-2. 管理员在控制台“网络测速”页复制 `/speedtest` 链接。
+2. 管理员在控制台“网络测速”页直接测速；公共页开启后，访客也可访问 `/speedtest`。
 3. 访客打开链接，点击“开始测速”。
 4. 页面依次完成延迟、下载、上传测试，展示结果。
 5. 如上传失败，页面提示 413/429 及可能的代理配置原因。
@@ -113,19 +112,17 @@ idle → loading-config → ping → download → upload → complete
 - 指标数字使用等宽数字（tabular numerals），保证跳动时不抖动布局。
 - 移动端指标卡 2×2，按钮触控区域不小于 44×44px。
 
-### 4.2 控制台管理页
+### 4.2 控制台测速页
 
 | 编号 | 需求 | 优先级 |
 |---|---|---|
 | FR-CONSOLE-01 | 在 Halo 控制台注册“网络测速”菜单项，权限 `plugin:speedtest:view` | P0 |
-| FR-CONSOLE-02 | 展示公共页状态：已开启/已关闭、访问路径、完整 URL | P0 |
-| FR-CONSOLE-03 | 展示当前有效配置：时长、并发、下载/上传上限、限流参数 | P0 |
-| FR-CONSOLE-04 | 支持复制公共页 URL、在新窗口打开公共页 | P0 |
-| FR-CONSOLE-05 | 提供进入插件设置页的入口或明确操作指引 | P1 |
-| FR-CONSOLE-06 | 展示代理配置提示：nginx `client_max_body_size`、buffering、gzip | P1 |
-| FR-CONSOLE-07 | MVP 不在控制台内嵌测速引擎，测速统一走公共页 | P0 |
-| FR-CONSOLE-08 | 控制台页面支持中英文文案 | P1 |
-| FR-CONSOLE-09 | 控制台页面使用 Halo 组件，保持后台视觉一致 | P0 |
+| FR-CONSOLE-02 | 控制台页面展示与 `/speedtest` 相同的完整测速页，而不是状态/提示面板 | P0 |
+| FR-CONSOLE-03 | 即使公共页 `publicEnabled=false`，管理员仍可在控制台页面完成测速 | P0 |
+| FR-CONSOLE-04 | 控制台测速使用独立的 console API，权限绑定 `plugin:speedtest:view` | P0 |
+| FR-CONSOLE-05 | 控制台测速页不展示公共页状态、URL、代理提示等管理信息；设置统一走插件设置页 | P0 |
+| FR-CONSOLE-06 | 控制台页面通过同源 iframe 嵌入测速页，占满内容区域 | P0 |
+| FR-CONSOLE-07 | `status` API 保留用于诊断和后续管理能力，但不作为控制台页面主体 | P1 |
 
 ### 4.3 公共 API
 
@@ -145,11 +142,17 @@ idle → loading-config → ping → download → upload → complete
 
 ### 4.4 控制台 API
 
+控制台 API 组：`console.api.speedtest.litx.cn`，版本 `v1alpha1`。
+
 | 编号 | 方法/路径 | 说明 |
 |---|---|---|
-| FR-API-10 | `GET /apis/console.api.speedtest.litx.cn/v1alpha1/status` | 返回开关、公共 URL、有效配置、限流参数、插件版本 |
+| FR-API-10 | `GET /status` | 返回开关、公共 URL、有效配置、限流参数、插件版本 |
+| FR-API-11 | `GET /config` | 返回控制台测速参数，`enabled` 固定为 `true` |
+| FR-API-12 | `GET /ping` | 控制台延迟采样，返回 204 |
+| FR-API-13 | `GET /download` | 控制台下载流 |
+| FR-API-14 | `POST /upload` | 控制台上传丢弃 |
 
-权限：`console.api.speedtest.litx.cn` 的 `status` `list`，绑定 `plugin:speedtest:view`。
+权限：`status/config/ping/download` 需要 `list`，`upload` 需要 `create`；全部绑定 `plugin:speedtest:view`。控制台测速端点不受 `publicEnabled` 开关影响，但仍受登录状态、角色权限和限流约束。
 
 ### 4.5 设置项
 
@@ -216,9 +219,9 @@ idle → loading-config → ping → download → upload → complete
 | NFR-05 | 隐私 | 不落库、不接第三方；不记录可识别个人的测速日志 |
 | NFR-06 | 兼容 | Halo `>=2.27.0`，Java 21；Chrome/Edge/Firefox/Safari 现代版本；移动端 |
 | NFR-07 | 可访问性 | 对比度达标、键盘可操作、状态可播报、减少动画模式可用 |
-| NFR-08 | 可维护 | 公共页无框架、无外部运行时依赖；控制台复用 Halo 组件与构建工具 |
+| NFR-08 | 可维护 | 公共页无框架、无外部运行时依赖；控制台复用 Halo 构建工具并嵌入同一测速页 |
 | NFR-09 | 可观测 | 关键异常有日志；不输出请求级 info 日志 |
-| NFR-10 | 国际化 | 控制台文案支持中英文；公共页 MVP 中文，英文作为后续 |
+| NFR-10 | 国际化 | 测速页 MVP 中文，英文作为后续；控制台承载页本身无独立文案 |
 
 ## 6. 测量方法
 
@@ -266,7 +269,7 @@ idle → loading-config → ping → download → upload → complete
 | AC-08 | 超过单请求上传上限时返回 413，页面有可操作提示 |
 | AC-09 | 30 秒测试、4 个并发客户端下服务端内存稳定，无 OOM |
 | AC-10 | 下载响应带 `no-store`、`identity`、`X-Accel-Buffering: no`，代理不缓存/压缩 |
-| AC-11 | 控制台页面展示状态、配置、公共页 URL，复制/打开可用 |
+| AC-11 | 公共页关闭时，管理员仍可在控制台页完成完整测速；公共页开启时公共页也可用 |
 | AC-12 | nginx 默认 1MB 上传限制下能复现 413 并给出提示；调优后上传成功 |
 | AC-13 | 插件停用/卸载后不残留路由、无后台任务继续运行 |
 | AC-14 | 公共页无任何外部域名请求 |
@@ -275,7 +278,7 @@ idle → loading-config → ping → download → upload → complete
 
 | 风险 | 影响 | 对策 |
 |---|---|---|
-| nginx `client_max_body_size` 默认 1m | 上传 413 | 文档示例设为 32m；控制台提示；页面友好错误 |
+| nginx `client_max_body_size` 默认 1m | 上传 413 | 文档示例设为 32m；页面友好错误并提示代理配置 |
 | nginx 缓冲/gzip | 下载偏低或失真 | `X-Accel-Buffering: no`、随机数据、文档关闭 buffering/gzip |
 | Cloudflare/CDN | 测的是边缘，不是源站；上传受限 | 文档说明绕过 CDN 或接受边缘结果 |
 | 匿名上传滥用 | 带宽被刷 | 默认关闭、按 IP 字节/并发/请求限流、全站并发上限 |
@@ -290,8 +293,8 @@ idle → loading-config → ping → download → upload → complete
 
 | 阶段 | 内容 |
 |---|---|
-| M1（MVP） | 脚手架、设置、流式公共 API、独立公共页、限流、控制台状态页、运维文档 |
-| M2 | 控制台内嵌测速（复用组件）、代理诊断、英文公共页、结果分享链接 |
+| M1（MVP） | 脚手架、设置、流式公共 API、独立公共页、限流、控制台测速页、运维文档 |
+| M2 | 代理诊断、英文公共页、结果分享链接 |
 | M3 | 结果存储/历史、稳定性长测、访问口令、可配置路径与品牌色 |
 
 ## 10. 后续候选
@@ -299,7 +302,7 @@ idle → loading-config → ping → download → upload → complete
 - 测速结果存储与历史（自定义模型 + 保留期）。
 - 结果分享链接（查询参数编码，无需存储）或分享图片。
 - 稳定性长测：连续延迟曲线、失败率、CSV 导出。
-- 控制台内嵌测速：抽取 Web Component 或共享 TS 引擎。
+- 控制台测速页从 iframe 改为共享 Web Component 或原生 Vue 组件。
 - 访问口令/仅登录用户模式。
 - 多节点/多服务器选择。
 - 可配置路径、品牌色、站点 Logo。

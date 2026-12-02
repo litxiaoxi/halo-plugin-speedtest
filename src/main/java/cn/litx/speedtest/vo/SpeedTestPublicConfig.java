@@ -18,8 +18,16 @@ public record SpeedTestPublicConfig(
     public static final int PING_SAMPLES = 10;
 
     public static SpeedTestPublicConfig from(SpeedTestSettings settings, String version) {
+        return from(settings, version, settings.publicEnabled());
+    }
+
+    public static SpeedTestPublicConfig from(
+        SpeedTestSettings settings,
+        String version,
+        boolean enabled
+    ) {
         return new SpeedTestPublicConfig(
-            settings.publicEnabled(),
+            enabled,
             settings.testDurationSeconds(),
             settings.connections(),
             settings.maxDownloadBytes(),

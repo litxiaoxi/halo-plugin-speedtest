@@ -7,7 +7,7 @@
 - 独立公共测速页 `/speedtest`，支持明暗模式与移动端
 - 延迟、抖动、下载、上传四项指标
 - 实时速率曲线、阶段进度、结果汇总
-- 控制台管理页：状态、配置摘要、公共页入口、代理提示
+- 控制台测速页：与公共页相同的完整测速界面，公共页关闭时管理员仍可测速
 - 默认关闭公共页，开启后按 IP 限制并发、字节和请求数
 - 不保存测速结果，不发起外部请求
 
@@ -22,8 +22,8 @@
 1. 执行 `./gradlew build`，在 `build/libs` 获取插件 JAR。
 2. 在 Halo 控制台进入 **插件 → 安装**，上传 JAR。
 3. 启用插件。
-4. 进入 **插件 → 网络测速 → 设置**，开启“启用公共测速页”。
-5. 访问 `/speedtest`。
+4. 进入 **插件 → 网络测速 → 设置**，按需开启“启用公共测速页”。
+5. 公共页开启后访问 `/speedtest`；管理员也可以直接在控制台 **系统 → 网络测速** 页面测速，无需开启公共页。
 
 > 公共页默认关闭。开启后匿名访客可以调用测速接口，请确认限流参数符合你的服务器带宽。
 
@@ -103,9 +103,9 @@ pnpm build
 
 - Java 包名：`cn.litx.speedtest`
 - 插件名：`plugin-speedtest`
-- 控制台菜单：系统 → 网络测速
+- 控制台菜单：系统 → 网络测速（与 `/speedtest` 相同的完整测速页）
 - 公共 API：`/apis/api.speedtest.litx.cn/v1alpha1/...`
-- 控制台 API：`/apis/console.api.speedtest.litx.cn/v1alpha1/status`
+- 控制台 API：`/apis/console.api.speedtest.litx.cn/v1alpha1/...`（`status/config/ping/download/upload`）
 
 > 如果升级的 JAR 修改了 `ReverseProxy` 规则，升级后重启 Halo，确保静态资源路由刷新。
 

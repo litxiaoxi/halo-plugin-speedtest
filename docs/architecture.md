@@ -47,7 +47,7 @@
 | 开放策略 | 匿名访问 + 按 IP 限流限额 | 满足访客即开即用，同时控制带宽滥用 |
 | 流式实现 | `Flux<DataBuffer>` / `bodyToFlux(DataBuffer.class)` | 避免把大响应/请求读入内存 |
 | 限流实现 | 单实例内存滑动窗口 + 并发计数 | 无需外部依赖；多实例限制在文档中说明 |
-| 控制台 | Halo 组件 + 管理面板，不内嵌测速引擎 | MVP 控制范围，测速统一走公共页 |
+| 控制台 | 同源 iframe 嵌入与公共页相同的测速页 | 管理员可在公共页关闭时测速，复用同一引擎与 UI |
 | 公共 API 权限 | RoleTemplate 聚合到 `anonymous` | Halo 官方匿名访问机制 |
 | 页面资源 | `ReverseProxy` 只暴露 `/plugins/plugin-speedtest/assets/speedtest/**` | 避免遮蔽 Halo 控制台 UI 的 `/assets/ui/**` |
 
@@ -86,6 +86,7 @@ halo-plugin-speedtest/
 │   │   │   ├── router/
 │   │   │   │   └── SpeedTestPageRouter.java
 │   │   │   ├── service/
+│   │   │   │   ├── SpeedTestApiHandler.java
 │   │   │   │   ├── SpeedTestSettingsService.java
 │   │   │   │   ├── SpeedTestRateLimiter.java
 │   │   │   │   └── SpeedTestPageRenderer.java
@@ -114,7 +115,8 @@ halo-plugin-speedtest/
 │   │           └── styles.css
 │   └── test/java/cn/litx/speedtest/
 │       ├── endpoint/
-│       │   └── PublicSpeedTestEndpointTest.java
+│       │   ├── PublicSpeedTestEndpointTest.java
+│       │   └── ConsoleSpeedTestEndpointTest.java
 │       ├── service/
 │       │   ├── SpeedTestRateLimiterTest.java
 │       │   └── SpeedTestPageRendererTest.java
@@ -249,14 +251,23 @@ Browser worker 1..N         Halo
   │ 达到时长后停止              │
 ```
 
-### 4.4 控制台状态
+### 4.4 控制台测速
 
 ```text
-Console SPA                 Halo
-  │ GET /apis/console.../status│
-  ├──────────────────────────►│ ConsoleSpeedTestEndpoint
-  │◄──────────────────────────┤ enabled / publicUrl / config / limits
+Console SPA                     Halo
+  │ GET /console/speedtest        │
+  ├──────────────────────────────►│ SpeedTestView.vue
+  │                               │  <iframe src="/speedtest/console">
+  │ GET /speedtest/console        │  console HTML variant
+  │ GET  /apis/console.../config  │  console test API（session cookie）
+  │ GET  /apis/console.../ping    │
+  │ GET  /apis/console.../download│
+  │ POST /apis/console.../upload  │
+  │◄──────────────────────────────┤
 ```
+
+控制台测速 API 不受 `publicEnabled` 影响，但需要登录且具备
+`plugin:speedtest:view` 权限。
 
 ## 5. API 契约
 
@@ -397,7 +408,23 @@ Content-Length: 16777216
 - `publicUrl` 通过 Halo `ExternalLinkProcessor.processLink("/speedtest")` 生成；未配置外部访问地址时回退为相对路径 `/speedtest`。
 - 权限：`console.api.speedtest.litx.cn` 的 `status` `list`。
 
-### 5.7 权限映射
+### 5.7 控制台测速端点
+
+控制台页面嵌入的测速页使用以下端点，路径与公共 API 相同，但 group 为
+`console.api.speedtest.litx.cn`：
+
+| 方法/路径 | 说明 |
+|---|---|
+| `GET /config` | 返回测速参数；`enabled` 固定为 `true` |
+| `GET /ping` | 返回 204 |
+| `GET /download?bytes=` | 流式下载，响应头与公共 API 一致 |
+| `POST /upload` | 流式上传并丢弃 |
+
+- 这些端点不受 `publicEnabled` 影响，因此公共页关闭时管理员仍可测速。
+- 仍受登录状态、RoleTemplate 权限和限流约束。
+- 控制台页面的 HTML 壳本身不含敏感数据；真正的权限边界在 API。
+
+### 5.8 权限映射
 
 Halo 从 `/apis/{group}/{version}/{resource}/...` 提取资源名，并根据 HTTP 方法映射动词：
 
@@ -411,7 +438,7 @@ Halo 从 `/apis/{group}/{version}/{resource}/...` 提取资源名，并根据 HT
 
 > Halo 将“无资源名的 GET”映射为 `list`，而不是 `get`。因此集合型 GET 端点必须在 RoleTemplate 中授予 `list`；同时保留 `get` 便于未来增加单资源读取端点。
 
-RoleTemplate 必须按这些资源名授权。
+公共 group 与控制台 group 使用相同的 resource 名，但分别在各自的 RoleTemplate 规则中授权。
 
 ## 6. 流式实现
 
@@ -819,7 +846,8 @@ Cache-Control: no-store
 </head>
 <body>
   <div id="app"
-       data-api-base="/apis/api.speedtest.litx.cn/v1alpha1"></div>
+       data-mode="__PAGE_MODE__"
+       data-api-base="__API_BASE__"></div>
   <noscript>需要启用 JavaScript 才能使用测速功能。</noscript>
   <script type="module"
           src="/plugins/plugin-speedtest/assets/speedtest/app.js?v=__ASSET_VERSION__"></script>
@@ -828,9 +856,14 @@ Cache-Control: no-store
 ```
 
 - `__ASSET_VERSION__` 在插件启动时替换为插件版本，避免升级后浏览器使用旧资源。
+- `__PAGE_MODE__` / `__API_BASE__` 由 `SpeedTestPageRenderer` 生成两个变体：
+  - 公共页：`public` + `/apis/api.speedtest.litx.cn/v1alpha1`
+  - 控制台测速页：`console` + `/apis/console.api.speedtest.litx.cn/v1alpha1`
 - 不包含内联脚本/样式，兼容较严格的 CSP。
 - 不引用主题资源、外部字体、统计脚本。
-- 由 `SpeedTestPageRouter` 直接返回，不经过 Thymeleaf。
+- 由 `SpeedTestPageRouter` 直接返回，不经过 Thymeleaf：
+  - `GET /speedtest`：受 `publicEnabled` 控制
+  - `GET /speedtest/console`：供控制台 iframe 使用，不受公共页开关影响
 
 ### 9.2 前端模块
 
@@ -1066,10 +1099,9 @@ html[data-theme="light"] {
 ### 10.1 路由注册
 
 ```ts
-import { definePlugin } from "@halo-dev/console-shared";
+import { definePlugin } from "@halo-dev/ui-shared";
 import { markRaw } from "vue";
 import { IconPlug } from "@halo-dev/components";
-import SpeedtestView from "./views/SpeedtestView.vue";
 
 export default definePlugin({
   components: {},
@@ -1079,7 +1111,7 @@ export default definePlugin({
       route: {
         path: "/speedtest",
         name: "Speedtest",
-        component: SpeedtestView,
+        component: () => import("./views/SpeedtestView.vue"),
         meta: {
           title: "网络测速",
           searchable: true,
@@ -1102,29 +1134,31 @@ export default definePlugin({
 
 ### 10.2 页面内容
 
-`SpeedtestView.vue`：
+`SpeedtestView.vue` 只承载一个同源 iframe：
 
-1. 页面标题 + 说明。
-2. 状态卡片：`VTag` 显示已开启/已关闭；`VButton` 打开公共页；复制 URL。
-3. 配置卡片：时长、并发、下载/上传上限、限流参数。
-4. 代理提示卡片：`VAlert` 展示 nginx 配置建议。
-5. 设置入口：提示前往“插件 → 网络测速 → 设置”，或跳转到 Halo 插件设置路由（实施时确认准确路径）。
+```vue
+<template>
+  <div class="speedtest-console">
+    <iframe
+      class="speedtest-frame"
+      src="/speedtest/console?embed=1"
+      title="网络测速"
+    />
+  </div>
+</template>
+```
+
+- 页面不再展示公共页状态、URL、配置摘要或代理提示。
+- iframe 内容与 `/speedtest` 使用同一套 HTML/CSS/JS，只是 API base 切换为控制台 group。
+- 公共页关闭时，这个 iframe 仍可完成测速。
+- 设置仍通过“插件 → 网络测速 → 设置”修改。
 
 ### 10.3 API 调用
 
-MVP 只有一个控制台查询端点，直接复用 Halo 的 `axiosInstance`：
-
-```ts
-import { axiosInstance } from "@halo-dev/api-client";
-
-const { data } = await axiosInstance.get<SpeedTestStatus>(
-  "/apis/console.api.speedtest.litx.cn/v1alpha1/status"
-);
-```
-
-- 不新增独立 Axios 实例，复用 Halo 的认证和统一错误处理。
-- 后续端点增多时，可改用 `SpringdocRouteBuilder` + `generateApiClient` 生成客户端。
-- 公共流式端点不使用 Axios，由公共页原生 `fetch`/XHR 调用。
+- iframe 内的测速页使用原生 `fetch`/XHR 调用控制台 group 的 `config/ping/download/upload`。
+- 同源 iframe 会携带 Halo 会话 Cookie，权限仍由 RoleTemplate 校验。
+- `status` 端点保留给诊断或后续管理页使用，当前测速页不依赖它。
+- 后续需要更多管理端点时，可改用 `SpringdocRouteBuilder` + `generateApiClient` 生成客户端。
 
 ### 10.4 权限
 
@@ -1168,14 +1202,18 @@ metadata:
       ["plugin:speedtest:view"]
 rules:
   - apiGroups: ["console.api.speedtest.litx.cn"]
-    resources: ["status"]
+    resources: ["status", "config", "ping", "download"]
     verbs: ["get", "list"]
+  - apiGroups: ["console.api.speedtest.litx.cn"]
+    resources: ["upload"]
+    verbs: ["create"]
 ```
 
 ### 11.2 CSRF
 
 - Halo 的 `CsrfConfigurer` 对 `/api/**`、`/apis/**` 关闭 CSRF。
-- `/speedtest` 是 GET 页面，不涉及 CSRF。
+- `/speedtest` 与控制台 iframe 都是 GET 页面，不涉及 CSRF。
+- 控制台测速页的 HTML 壳不含敏感数据；真正权限边界在 console API。
 - 公共上传是匿名 POST，不携带 Cookie 语义；安全依赖限流、限额、并发上限。
 - 不因为接口用于前台而放开其他权限；匿名角色只授予上述资源。
 
@@ -1248,7 +1286,7 @@ halo {
 - `run.halo.tools.platform:plugin` 的具体版本以脚手架可用版本为准；`halo.version` 与目标 Halo 对齐。
 - `processUiResources` 输出到 `resources/main/ui`，与 Halo 2.27 的 UI provider 约定一致。
 - 公共页资源放在 `src/main/resources/static/speedtest`，随 JAR 打包。
-- 控制台 `/status` 是唯一自定义控制台端点，MVP 直接用 `axiosInstance` 调用，不生成 API Client。
+- 控制台测速页通过同源 iframe 复用公共测速页；console API 提供独立测试端点，不生成 API Client。
 
 ### 12.2 静态资源
 
@@ -1386,8 +1424,7 @@ location /plugins/plugin-speedtest/assets/speedtest/ {
 | `RandomChunkFactoryTest` | 块大小、tail 长度、内容非全零 |
 | `SpeedTestPageRendererTest` | HTML 加载、版本占位符替换 |
 | `PublicSpeedTestEndpointTest` | ping 204、download 长度/头、upload 计数、413、429、404 |
-
-控制台 `/status` 端点在本地 Halo 集成验证中覆盖；未单独编写单元测试。
+| `ConsoleSpeedTestEndpointTest` | 公共页关闭时 config/ping/download/upload 仍可用，status 反映公共页关闭 |
 
 ### 14.2 集成测试
 
@@ -1429,7 +1466,7 @@ location /plugins/plugin-speedtest/assets/speedtest/ {
 | AC-08 413 | 单元 + nginx 实测 |
 | AC-09 内存稳定 | 压力测试 |
 | AC-10 响应头 | 单元/集成断言 |
-| AC-11 控制台 | Playwright/手动 |
+| AC-11 控制台测速（含公共页关闭） | Playwright/手动 |
 | AC-12 nginx 413 | 代理实测 |
 | AC-13 停用清理 | 集成测试 |
 | AC-14 无外部请求 | Playwright 网络断言 |
@@ -1468,7 +1505,7 @@ location /plugins/plugin-speedtest/assets/speedtest/ {
 3. 实现设置服务、随机块、限流器、公共 API。
 4. 实现 `/speedtest` 页面路由与静态资源。
 5. 实现公共页 UI 与测量引擎。
-6. 实现控制台 `/status` 与控制台页面。
+6. 实现控制台 iframe 测速页、console 测试 API 与权限。
 7. 单元/集成测试、DevTools 联调。
 8. nginx 代理实测、性能压测、视觉验收。
 9. 编写 README、部署文档、发布检查。

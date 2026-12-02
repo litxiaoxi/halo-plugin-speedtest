@@ -28,5 +28,8 @@ metadata:
       ["plugin:speedtest:view"]
 rules:
   - apiGroups: ["console.api.speedtest.litx.cn"]
-    resources: ["status"]
+    resources: ["status", "config", "ping", "download"]
     verbs: ["get", "list"]
+  - apiGroups: ["console.api.speedtest.litx.cn"]
+    resources: ["upload"]
+    verbs: ["create"]

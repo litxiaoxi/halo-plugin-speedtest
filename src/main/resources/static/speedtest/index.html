@@ -3,13 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark light">
+  <meta name="color-scheme" content="light dark">
   <meta name="robots" content="noindex">
   <title>网络测速</title>
+  <link rel="icon" type="image/svg+xml" href="/plugins/plugin-speedtest/assets/speedtest/favicon.svg?v=__ASSET_VERSION__">
   <link rel="stylesheet" href="/plugins/plugin-speedtest/assets/speedtest/styles.css?v=__ASSET_VERSION__">
 </head>
 <body>
-  <div id="app" class="st-page" data-mode="__PAGE_MODE__" data-api-base="__API_BASE__">
+  <div id="app" class="st-page" data-api-base="__API_BASE__" data-asset-version="__ASSET_VERSION__">
     <header class="st-topbar">
       <a class="st-brand" href="/" aria-label="返回站点首页">
         <span class="st-brand-mark" aria-hidden="true">
@@ -22,11 +23,10 @@
         </span>
         <span class="st-brand-text">
           <strong>网络测速</strong>
-          <small>Halo Speedtest</small>
+          <small>NETWORK SPEEDTEST</small>
         </span>
       </a>
       <div class="st-topbar-actions">
-        <a class="st-topbar-link" href="/">返回站点</a>
         <button id="theme-toggle" class="st-icon-button" type="button" aria-label="切换明暗模式" title="切换明暗模式">
           <svg class="st-icon st-icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="1.8"/>
@@ -40,130 +40,181 @@
     </header>
 
     <main class="st-main">
-      <section class="st-hero">
-        <p class="st-kicker" id="stage-label">准备就绪</p>
+      <h1 class="st-sr-only">网络测速</h1>
 
-        <div class="st-ring-wrap">
-          <svg class="st-ring" viewBox="0 0 260 260" aria-hidden="true" focusable="false">
-            <defs>
-              <linearGradient id="st-ring-gradient" x1="0" y1="0" x2="1" y2="1">
-                <stop offset="0" stop-color="#22d3ee"/>
-                <stop offset="1" stop-color="#3b82f6"/>
-              </linearGradient>
-            </defs>
-            <circle class="st-ring-track" cx="130" cy="130" r="108"/>
-            <circle class="st-ring-progress" id="ring-progress" cx="130" cy="130" r="108"
-                    stroke-dasharray="678.584" stroke-dashoffset="678.584"/>
-          </svg>
-          <div class="st-ring-center">
-            <span class="st-current-speed" id="current-speed">--</span>
-            <span class="st-current-unit" id="current-unit">Mbps</span>
-            <span class="st-current-hint" id="current-hint">等待开始</span>
-          </div>
+      <section class="st-section st-section-first" aria-labelledby="live-title">
+        <div class="st-sec-head">
+          <h2 id="live-title"><span class="st-sec-index" aria-hidden="true">01</span>实时速率</h2>
+          <span class="st-sec-meta">LIVE THROUGHPUT</span>
         </div>
 
-        <p class="st-stage-detail" id="stage-detail">测试延迟、下载与上传速度</p>
+        <div class="st-dashboard">
+          <article class="st-gauge-card">
+            <header class="st-gauge-head">
+              <div>
+                <p class="st-gauge-mode" id="gauge-mode">等待开始</p>
+                <p class="st-gauge-sub" id="gauge-sub">点击“开始测速”后实时显示速率</p>
+              </div>
+              <div class="st-gauge-badges">
+                <span class="st-stage-chip" id="stage-label">准备就绪</span>
+                <span class="st-live-pill" id="live-pill" hidden>
+                  <span class="st-live-dot" aria-hidden="true"></span>LIVE
+                </span>
+              </div>
+            </header>
 
-        <div class="st-actions">
-          <button id="start-button" class="st-button st-button-primary" type="button" disabled>
-            开始测速
-          </button>
-          <button id="cancel-button" class="st-button st-button-ghost" type="button" hidden>
-            取消
-          </button>
+            <div class="st-gauge-wrap">
+              <svg class="st-gauge" viewBox="0 0 300 260" aria-hidden="true" focusable="false">
+                <defs>
+                  <linearGradient id="st-gauge-gradient" x1="0" y1="1" x2="1" y2="0">
+                    <stop offset="0" class="st-gauge-stop-1"/>
+                    <stop offset="0.55" class="st-gauge-stop-2"/>
+                    <stop offset="1" class="st-gauge-stop-3"/>
+                  </linearGradient>
+                </defs>
+                <path class="st-gauge-track"
+                      d="M 56.47 204 A 108 108 0 1 1 243.53 204"
+                      pathLength="100"/>
+                <path class="st-gauge-progress" id="gauge-progress"
+                      d="M 56.47 204 A 108 108 0 1 1 243.53 204"
+                      pathLength="100"
+                      stroke-dasharray="100" stroke-dashoffset="100"/>
+                <g class="st-gauge-ticks" id="gauge-ticks"></g>
+                <g class="st-gauge-labels" id="gauge-labels"></g>
+              </svg>
+              <div class="st-gauge-center">
+                <span class="st-gauge-phase" id="current-hint">等待开始</span>
+                <span class="st-current-speed" id="current-speed">--</span>
+                <span class="st-current-unit" id="current-unit">Mbps</span>
+              </div>
+            </div>
+
+            <div class="st-gauge-actions">
+              <button id="start-button" class="st-button st-button-primary" type="button" disabled>
+                开始测速
+              </button>
+              <button id="cancel-button" class="st-button st-button-ghost" type="button" hidden>
+                取消
+              </button>
+            </div>
+            <p class="st-status" id="status-text" role="status" aria-live="polite"></p>
+          </article>
+
+          <aside class="st-flow-card" aria-label="测试流程">
+            <header class="st-flow-head">
+              <span>测试流程</span>
+              <span class="st-flow-meta">3 STEPS</span>
+            </header>
+            <ol class="st-flow">
+              <li class="st-step" data-step="ping">
+                <span class="st-step-index">01</span>
+                <span class="st-step-label">延迟与抖动</span>
+                <span class="st-step-note">HTTP 往返</span>
+              </li>
+              <li class="st-step" data-step="download">
+                <span class="st-step-index">02</span>
+                <span class="st-step-label">下载速度</span>
+                <span class="st-step-note">并发拉取</span>
+              </li>
+              <li class="st-step" data-step="upload">
+                <span class="st-step-index">03</span>
+                <span class="st-step-label">上传速度</span>
+                <span class="st-step-note">并发上传</span>
+              </li>
+            </ol>
+            <p class="st-flow-note" id="flow-note">
+              测速结果不写入数据库，刷新页面即丢弃。
+            </p>
+          </aside>
+        </div>
+      </section>
+
+      <section class="st-section" aria-labelledby="metrics-title">
+        <div class="st-sec-head">
+          <h2 id="metrics-title"><span class="st-sec-index" aria-hidden="true">02</span>实时指标</h2>
+          <span class="st-sec-meta" id="metrics-tip">等待测速</span>
         </div>
 
-        <p class="st-status" id="status-text" role="status" aria-live="polite"></p>
+        <div class="st-stats">
+          <article class="st-stat" data-metric="download" data-tone="download">
+            <header class="st-stat-head">
+              <span class="st-stat-label">下载</span>
+              <span class="st-stat-tag">DOWNLOAD</span>
+            </header>
+            <p class="st-stat-value">
+              <span id="metric-download">--</span>
+              <em>Mbps</em>
+            </p>
+            <p class="st-stat-foot">
+              <span>服务器 → 浏览器</span>
+              <span>实时</span>
+            </p>
+          </article>
+
+          <article class="st-stat" data-metric="upload" data-tone="upload">
+            <header class="st-stat-head">
+              <span class="st-stat-label">上传</span>
+              <span class="st-stat-tag">UPLOAD</span>
+            </header>
+            <p class="st-stat-value">
+              <span id="metric-upload">--</span>
+              <em>Mbps</em>
+            </p>
+            <p class="st-stat-foot">
+              <span>浏览器 → 服务器</span>
+              <span>实时</span>
+            </p>
+          </article>
+
+          <article class="st-stat" data-metric="ping" data-tone="ping">
+            <header class="st-stat-head">
+              <span class="st-stat-label">延迟</span>
+              <span class="st-stat-tag">LATENCY</span>
+            </header>
+            <p class="st-stat-value">
+              <span id="metric-ping">--</span>
+              <em>ms</em>
+            </p>
+            <p class="st-stat-foot">
+              <span>HTTP 往返（含代理）</span>
+              <span>中位数</span>
+            </p>
+          </article>
+
+          <article class="st-stat" data-metric="jitter" data-tone="jitter">
+            <header class="st-stat-head">
+              <span class="st-stat-label">抖动</span>
+              <span class="st-stat-tag">JITTER</span>
+            </header>
+            <p class="st-stat-value">
+              <span id="metric-jitter">--</span>
+              <em>ms</em>
+            </p>
+            <p class="st-stat-foot">
+              <span>延迟波动幅度</span>
+              <span>平均差值</span>
+            </p>
+          </article>
+        </div>
       </section>
 
-      <section class="st-metrics" aria-label="测速指标">
-        <article class="st-metric" data-metric="download">
-          <div class="st-metric-head">
-            <span class="st-metric-label">下载</span>
-            <span class="st-metric-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" focusable="false">
-                <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-          </div>
-          <div class="st-metric-value">
-            <span id="metric-download">--</span>
-            <span class="st-metric-unit">Mbps</span>
-          </div>
-        </article>
-
-        <article class="st-metric" data-metric="upload">
-          <div class="st-metric-head">
-            <span class="st-metric-label">上传</span>
-            <span class="st-metric-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" focusable="false">
-                <path d="M12 20V9M7.5 13.5 12 9l4.5 4.5M5 5h14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-          </div>
-          <div class="st-metric-value">
-            <span id="metric-upload">--</span>
-            <span class="st-metric-unit">Mbps</span>
-          </div>
-        </article>
-
-        <article class="st-metric" data-metric="ping">
-          <div class="st-metric-head">
-            <span class="st-metric-label">延迟</span>
-            <span class="st-metric-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" focusable="false">
-                <path d="M3 12h4l2.2-5 4.2 10 2.2-5H21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-          </div>
-          <div class="st-metric-value">
-            <span id="metric-ping">--</span>
-            <span class="st-metric-unit">ms</span>
-          </div>
-        </article>
-
-        <article class="st-metric" data-metric="jitter">
-          <div class="st-metric-head">
-            <span class="st-metric-label">抖动</span>
-            <span class="st-metric-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" focusable="false">
-                <path d="M3 14c2.5 0 2.5-5 5-5s2.5 7 5 7 2.5-4 5-4h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-              </svg>
-            </span>
-          </div>
-          <div class="st-metric-value">
-            <span id="metric-jitter">--</span>
-            <span class="st-metric-unit">ms</span>
-          </div>
-        </article>
-      </section>
-
-      <section class="st-chart-card">
-        <div class="st-chart-head">
-          <span>实时速率</span>
+      <section class="st-section" aria-labelledby="chart-title">
+        <div class="st-sec-head">
+          <h2 id="chart-title"><span class="st-sec-index" aria-hidden="true">03</span>速率曲线</h2>
           <span class="st-chart-peak" id="chart-peak">峰值 --</span>
         </div>
-        <canvas id="speed-chart" height="168" aria-hidden="true"></canvas>
-      </section>
-
-      <section id="result-card" class="st-result" hidden>
-        <div class="st-result-head">
-          <div>
-            <p class="st-result-kicker">测试完成</p>
-            <h2>本次网络质量</h2>
-          </div>
-          <button id="retry-button" class="st-button st-button-ghost" type="button">再测一次</button>
-        </div>
-        <div class="st-result-grid">
-          <div><span>下载</span><strong id="result-download">--</strong><small>Mbps</small></div>
-          <div><span>上传</span><strong id="result-upload">--</strong><small>Mbps</small></div>
-          <div><span>延迟</span><strong id="result-ping">--</strong><small>ms</small></div>
-          <div><span>抖动</span><strong id="result-jitter">--</strong><small>ms</small></div>
+        <div class="st-chart-card">
+          <canvas id="speed-chart" height="220" aria-hidden="true"></canvas>
+          <p class="st-chart-foot">
+            <span>实时采样 · 最多 80 点</span>
+            <span>下载 2 秒 / 上传 4 秒滑动平滑</span>
+          </p>
         </div>
       </section>
 
       <p class="st-footnote">
         测速结果反映当前浏览器到本站点的 HTTP 可达带宽，受网络环境、反向代理、CDN 和浏览器并发限制影响，仅供参考。
+        延迟为完整 HTTP 往返时间，包含 CDN/反向代理与服务器处理，与 ICMP ping 不可直接比较。
       </p>
     </main>
 

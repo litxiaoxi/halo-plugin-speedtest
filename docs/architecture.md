@@ -421,7 +421,8 @@ Content-Length: 16777216
 | `POST /upload` | 流式上传并丢弃 |
 
 - 这些端点不受 `publicEnabled` 影响，因此公共页关闭时管理员仍可测速。
-- 仍受登录状态、RoleTemplate 权限和限流约束。
+- 仍受登录状态、RoleTemplate 权限、并发流与全站并发限制。
+- 控制台端点不计量每 IP 请求与字节预算：已认证管理员的本机高速测试会发起数千次分块请求，不应被公共预算拦截；公共 API 的请求/字节预算不受影响。
 - 控制台页面的 HTML 壳本身不含敏感数据；真正的权限边界在 API。
 
 ### 5.8 权限映射
@@ -729,7 +730,7 @@ public class SpeedTestSettingsService {
 | 维度 | 默认 | 作用 |
 |---|---|---|
 | 每 IP 并发流 | 8 | 防止单 IP 占满连接；必须 ≥ `connections` |
-| 每 IP 每分钟字节 | 4 GiB | 控制带宽消耗；按 1Gbps 一次完整测试估算 |
+| 每 IP 每分钟字节 | 4 GiB | 控制带宽消耗；按 1Gbps 一次完整测试估算，仅公共 API 计量 |
 | 每 IP 每分钟请求 | 1200 | 防止 ping 刷请求；覆盖 4 路下载+上传的分块请求 |
 | 全站并发流 | 64 | 保护服务端整体 |
 
@@ -749,7 +750,7 @@ AtomicInteger globalActiveStreams
 ### 8.3 获取许可
 
 ```text
-acquire(ip, kind, estimatedBytes):
+acquire(ip, estimatedBytes, stream, meterRequests, meterBytes):
   now = clock.millis()
   window = map.computeIfAbsent(ip)
   if now - window.windowStart >= 60_000:
@@ -761,17 +762,24 @@ acquire(ip, kind, estimatedBytes):
   if window.activeStreams >= maxConcurrentPerIp:
       reject 429
 
-  if window.requestsInWindow + 1 > maxRequestsPerMinutePerIp:
+  if meterRequests
+     and window.requestsInWindow + 1 > maxRequestsPerMinutePerIp:
       reject 429
 
-  if window.bytesInWindow + estimatedBytes > maxBytesPerMinutePerIp:
+  if meterBytes
+     and window.bytesInWindow + estimatedBytes > maxBytesPerMinutePerIp:
       reject 429
 
-  window.requestsInWindow += 1
-  window.bytesInWindow += estimatedBytes
+  if meterRequests:
+      window.requestsInWindow += 1
+  if meterBytes:
+      window.bytesInWindow += estimatedBytes
   window.activeStreams += 1
   globalActiveStreams += 1
   return Permit(window, estimatedBytes)
+
+// 公共请求：meterRequests=true, meterBytes=true
+// 控制台请求：meterRequests=false, meterBytes=false（流与全站并发仍限制）
 ```
 
 ### 8.4 释放许可
@@ -779,7 +787,7 @@ acquire(ip, kind, estimatedBytes):
 ```text
 permit.release(actualBytes):
   delta = actualBytes - estimatedBytes
-  if delta != 0:
+  if meterBytes and delta != 0:
       window.bytesInWindow += delta   // 上传按实际字节校正
   window.activeStreams -= 1
   globalActiveStreams -= 1
@@ -839,15 +847,16 @@ Cache-Control: no-store
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark light">
+  <meta name="color-scheme" content="light dark">
   <title>网络测速</title>
+  <link rel="icon" type="image/svg+xml"
+        href="/plugins/plugin-speedtest/assets/speedtest/favicon.svg?v=__ASSET_VERSION__">
   <link rel="stylesheet"
         href="/plugins/plugin-speedtest/assets/speedtest/styles.css?v=__ASSET_VERSION__">
 </head>
 <body>
-  <div id="app"
-       data-mode="__PAGE_MODE__"
-       data-api-base="__API_BASE__"></div>
+  <div id="app" data-api-base="__API_BASE__"
+       data-asset-version="__ASSET_VERSION__"></div>
   <noscript>需要启用 JavaScript 才能使用测速功能。</noscript>
   <script type="module"
           src="/plugins/plugin-speedtest/assets/speedtest/app.js?v=__ASSET_VERSION__"></script>
@@ -855,10 +864,11 @@ Cache-Control: no-store
 </html>
 ```
 
-- `__ASSET_VERSION__` 在插件启动时替换为插件版本，避免升级后浏览器使用旧资源。
-- `__PAGE_MODE__` / `__API_BASE__` 由 `SpeedTestPageRenderer` 生成两个变体：
-  - 公共页：`public` + `/apis/api.speedtest.litx.cn/v1alpha1`
-  - 控制台测速页：`console` + `/apis/console.api.speedtest.litx.cn/v1alpha1`
+- `__ASSET_VERSION__` 在插件启动时替换为“插件版本-SHA-256 前 12 位”，哈希覆盖 `index.html`、`app.js`、`engine.js`、`styles.css`、`favicon.svg`。Halo 给插件静态资源设置一年缓存，只带插件版本会在同版本重新打包后继续使用旧 JS；内容哈希保证任何改动都会改变 URL。
+- `app.js` 从 `#app` 的 `data-asset-version` 读取版本，以动态 `import(\`./engine.js?v=...\`)` 加载引擎，确保 `engine.js` 同样被缓存失效。
+- `__API_BASE__` 由 `SpeedTestPageRenderer` 生成两个变体：
+  - 公共页：`/apis/api.speedtest.litx.cn/v1alpha1`
+  - 控制台测速页：`/apis/console.api.speedtest.litx.cn/v1alpha1`
 - 不包含内联脚本/样式，兼容较严格的 CSP。
 - 不引用主题资源、外部字体、统计脚本。
 - 由 `SpeedTestPageRouter` 直接返回，不经过 Thymeleaf：
@@ -908,9 +918,11 @@ async function measurePing(samples, callbacks, signal) {
       `${API_BASE}/ping?ts=${Date.now()}`,
       { cache: "no-store", signal }
     );
+    // 响应头到达即停表，读取空响应体不计入往返。
+    const elapsed = performance.now() - start;
     await res.arrayBuffer(); // 确保响应体读空
     if (!res.ok) throw await toSpeedTestError(res);
-    values.push(performance.now() - start);
+    values.push(elapsed);
   }
   const usable = values.slice(2);
   return {
@@ -941,7 +953,8 @@ async function downloadWorker(workerId, config, counters, signal) {
 ```
 
 - 4 个 worker 共享 `counters.bytes`。
-- 100ms 采样器读取累计字节，计算瞬时速率和稳定窗口速率。
+- 100ms 采样器读取累计字节；下载展示速率取最近 2 秒滑动窗口的字节差商，上传取 4 秒（发送缓冲区成簇更明显）；窗口未填满时退化为“自开始以来的平均速率”，避免起步阶段暴露 100ms 突发。
+- 峰值只记录窗口填满后的平滑值，排除起步突发。
 - 客户端达到 `testDurationSeconds` 后 `AbortController.abort()`。
 - 若浏览器不支持 `response.body`，回退到 XHR `onprogress`。
 
@@ -984,6 +997,7 @@ function uploadWorker(workerId, config, counters, signal) {
 - 每个 worker 复用同一个随机 Blob，避免反复生成随机数据。
 - 移动端可将并发降到 2，减少内存占用。
 - 服务端返回的 `bytes` 可用于最终校验；实时进度以客户端 `onprogress` 为准。
+- 上传进度事件常成簇到达（多 worker 同步、间隔约 1 秒）。实时速率记录每次事件的时间戳与累计字节，按事件时间戳计算最近 4 秒的窗口，而不是按 100ms 定时器读取计数器，否则窗口端点落在事件前后会造成锯齿。窗口不足 1 秒时返回 0，避免发送缓冲区起步突发被当成真实速率。
 
 **结果计算**
 
@@ -1008,72 +1022,82 @@ idle
 ```
 
 - 任意阶段可取消；取消进入 `idle` 或展示部分结果。
-- 错误状态保留“重试”按钮，并根据状态码展示提示。
-- `complete` 状态展示四项指标、测试时长、重新测试按钮。
+- 错误状态在主按钮上恢复“开始测速”，并根据状态码展示提示。
+- `complete` 状态在指标区保留四项结果，主按钮变为“重新测速”；仪表盘停在下载结果。
 
 ### 9.5 视觉实现
+
+视觉语言对齐 `litx.cn` 的监控页（mochi 主题）：纯色白底、1px 描边卡片、1rem 圆角、蓝色主色、等宽数字与英文小标签，但不引用主题任何 CSS 变量、字体或资源，全部由插件页面自带样式实现。
 
 **设计 token**
 
 ```css
 :root {
-  --st-bg: #0b1120;
-  --st-surface: rgba(255, 255, 255, 0.045);
-  --st-border: rgba(148, 163, 184, 0.16);
-  --st-text: #e2e8f0;
-  --st-muted: #94a3b8;
-  --st-accent: #22d3ee;
-  --st-accent-2: #3b82f6;
-  --st-success: #34d399;
-  --st-warning: #fbbf24;
-  --st-danger: #f87171;
-  --st-radius: 18px;
-  --st-font: ui-sans-serif, system-ui, -apple-system, "Segoe UI",
-             "PingFang SC", "Microsoft YaHei", sans-serif;
-}
-
-html[data-theme="light"] {
-  --st-bg: #f5f7fb;
-  --st-surface: rgba(15, 23, 42, 0.04);
-  --st-border: rgba(15, 23, 42, 0.10);
+  --st-bg: #ffffff;
+  --st-panel: #ffffff;
+  --st-soft: #f8fafc;
+  --st-grid: #f1f5f9;
   --st-text: #0f172a;
-  --st-muted: #64748b;
+  --st-heading: #334155;
+  --st-muted: #475569;
+  --st-faint: #64748b;
+  --st-border: rgba(226, 232, 240, 0.85);
+  --st-accent: #2563eb;
+  --st-accent-2: #4f46e5;
+  --st-accent-3: #7c3aed;
+  --st-accent-soft: rgba(37, 99, 235, 0.08);
+  --st-success: #15803d;
+  --st-warning: #b45309;
+  --st-danger: #b91c1c;
+  --st-radius: 1rem;
+  --st-font: "Plus Jakarta Sans", "Segoe UI Variable", ui-sans-serif, system-ui,
+             -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  --st-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
 }
 
-@media (prefers-color-scheme: light) {
-  html[data-theme="auto"] {
-    --st-bg: #f5f7fb;
-    --st-surface: rgba(15, 23, 42, 0.04);
-    --st-border: rgba(15, 23, 42, 0.10);
-    --st-text: #0f172a;
-    --st-muted: #64748b;
-  }
+html[data-theme="dark"] {
+  --st-bg: #1e2735;
+  --st-panel: #252e3f;
+  --st-soft: #293343;
+  --st-grid: #283347;
+  --st-border: rgba(142, 163, 192, 0.14);
+  --st-text: #e2e8f0;
+  --st-heading: #cbd5e1;
+  --st-muted: #94a3b8;
+  --st-accent: #70aefb;
+  --st-accent-2: #818cf8;
 }
 ```
 
-- 数字使用 `font-variant-numeric: tabular-nums`。
-- 不依赖主题变量；所有颜色由页面自己定义。
-- 明暗切换通过 `document.documentElement.dataset.theme`（`auto`/`light`/`dark`），写入 `localStorage`。
+- 数字、标签和参数值使用等宽字体与 `font-variant-numeric: tabular-nums`。
+- 不依赖主题变量；所有颜色由页面自己定义，浅色为默认，深色由 `data-theme="dark"` 覆盖。
+- 明暗切换通过 `document.documentElement.dataset.theme`（`light`/`dark`），写入 `localStorage`；首次访问跟随系统。
+- 背景为纯色底，不使用网格、纹理或装饰性渐变。
 
 **布局**
 
-- 顶栏：产品标识、返回站点、明暗切换。
-- 主区域：阶段标签、圆形进度环（表示阶段进度）、中央大号实时速率、开始/取消按钮。
-- 指标区：下载/上传/延迟/抖动四张卡片。
-- 图表区：Canvas 实时速率曲线，60 个采样点，渐变填充。
-- 完成态：结果摘要卡片 + 重新测试。
-- 移动端：单列，指标 2×2，顶栏精简。
+- 顶栏：小尺寸品牌标识、等宽英文副标题与明暗切换；不显示“测速”“返回站点”胶囊按钮。
+- 页面不设顶部大标题、说明文案或参数条，进入页面直接是“01 实时速率”。
+- 仪表区（01）：左侧 240° 速度仪表盘卡片（模式、实时数字）；卡片头部右侧放阶段徽标与 `LIVE` 徽标，底部放开始/取消按钮和状态行。右侧“测试流程”卡片，三个步骤随阶段高亮。
+- 指标区（02）：4 张等宽卡片，头部为中文标签 + 等宽大写英文 tag，大号等宽数字，底部细线分隔的流向说明与口径说明。
+- 图表区（03）：分区标题“速率曲线”，右侧峰值徽标；Canvas 实时曲线保留 80 个采样点。
+- 分区标题统一为 `01 / 02 / 03` 序号 + 中文标题 + 等宽英文辅助标签。
+- 控制台 iframe 模式（`?embed=1`）隐藏品牌与公共页导航，仅保留右上角明暗切换，避免与 Halo 控制台头部重复，同时保留主题操作。
+- 移动端：仪表盘、流程卡与指标卡单列堆叠；`≤1024px` 指标两列，`≤760px` 单列；按钮高度不小于 44px。
 
-**圆形进度环**
+**速度仪表盘**
 
-- 用 SVG `circle` 的 `stroke-dasharray`/`stroke-dashoffset` 表示当前阶段进度。
-- 中央显示当前阶段速率（Mbps），而不是把速率映射到固定刻度，避免“1000Mbps 表盘”在不同带宽下失真。
-- 阶段结束后环切换到下一阶段。
+- SVG 240° 圆弧，`pathLength="100"` + `stroke-dasharray`/`stroke-dashoffset` 表示填充比例；刻度线与刻度标签由 JavaScript 生成。
+- 圆弧长度映射当前平滑速率，而不是阶段进度：下载/上传阶段每 100ms 刷新一次，下载取 2 秒、上传取 4 秒滑动窗口。
+- 刻度自适应：`20 / 40 / 100 / 200 / 400 / 1000 / 2000 / 4000 / 10000` Mbps，按峰值自动升档，避免高速率顶格、低速率不动。
+- 比例使用 `(speed / scale) ^ 0.6` 压缩，低速段更易读，高速段仍保留区分度。
+- 中央显示瞬时速率、单位与阶段提示；延迟阶段圆弧归零、中央显示毫秒数；完成后停在下载结果的刻度上。
+- 启停时切换 `LIVE` 徽标与阶段胶囊的脉冲状态。
 
 **实时曲线**
 
-- Canvas 2D，DPR 适配；每 100ms 推入一个采样点。
-- 纵轴使用动态最大值（当前最大速率的 1.2 倍），平滑过渡。
+- Canvas 2D，DPR 适配；每 100ms 推入一个平滑后的采样点（下载 2 秒、上传 4 秒窗口），保留最近 80 个。
+- 纵轴使用动态最大值（当前峰值的 1.15 倍），随峰值自适应。
 - `prefers-reduced-motion: reduce` 时关闭非必要动画，只更新数字。
 
 **无障碍**
@@ -1101,7 +1125,7 @@ html[data-theme="light"] {
 ```ts
 import { definePlugin } from "@halo-dev/ui-shared";
 import { markRaw } from "vue";
-import { IconPlug } from "@halo-dev/components";
+import SpeedtestIcon from "./icons/SpeedtestIcon.vue";
 
 export default definePlugin({
   components: {},
@@ -1118,9 +1142,10 @@ export default definePlugin({
           permissions: ["plugin:speedtest:view"],
           menu: {
             name: "网络测速",
-            group: "system",
-            icon: markRaw(IconPlug),
-            priority: 10,
+            group: "tool",
+            icon: markRaw(SpeedtestIcon),
+            priority: 0,
+            mobile: true,
           },
         },
       },
@@ -1130,7 +1155,7 @@ export default definePlugin({
 });
 ```
 
-> `menu.group` 使用 Halo 控制台的分组 ID，而不是显示名称。内置分组 ID 为 `dashboard`、`content`、`interface`、`system`、`tool`。管理类插件页通常放在 `system`；使用 `tool` 会新增一个独立的“工具”分组，可能与核心的“工具”菜单项重名。
+> `menu.group` 使用 Halo 控制台的分组 ID，而不是显示名称。内置分组 ID 为 `dashboard`、`content`、`interface`、`system`、`tool`。本插件放在 `tool`（工具）分组；不要写成显示名 `工具`，Halo 会把它当成未知分组并生成重复菜单组。`priority: 0` 让“网络测速”排在工具组首位，`mobile: true` 让窄屏/折叠菜单也能显示入口。
 
 ### 10.2 页面内容
 
@@ -1324,7 +1349,7 @@ rules:
 - 页面路由只返回 `index.html` 内容；公共页资源通过 ReverseProxy 提供。
 - 不能使用 `path: /**`，否则会遮蔽 Halo 控制台 UI 的 `/assets/ui/**`；公共页与控制台 UI 分别用独立前缀。
 - `ui/` 规则必须保留，Halo 2.27 的 UI provider 通过 `/plugins/plugin-speedtest/assets/ui/` 加载控制台插件入口。
-- 升级时通过 `?v=__ASSET_VERSION__` 破坏公共页资源缓存。
+- `?v=__ASSET_VERSION__` 使用插件版本 + 内容哈希，同版本重新打包也会破坏公共页资源缓存；`engine.js` 通过带版本参数的动态导入加载。
 
 ### 12.3 构建与验证命令
 
@@ -1476,7 +1501,7 @@ location /plugins/plugin-speedtest/assets/speedtest/ {
 | 风险 | 备选方案 |
 |---|---|
 | 顶层 `RouterFunction` 与主题路由冲突 | 使用更独特的路径；或在 Halo 后续版本改用 SinglePage/模板机制 |
-| ReverseProxy 缓存头不可控 | 通过 `?v=` 版本参数破坏缓存；必要时在 nginx 为资源路径设置 `expires` |
+| ReverseProxy 缓存头不可控 | 静态资源带 `?v=插件版本-内容哈希`，同版本更新也会失效；必要时在 nginx 为资源路径设置 `expires` |
 | 严格 CSP 阻止页面资源 | 全部使用外部同源 JS/CSS，不使用内联；验证 Halo 默认安全头 |
 | `fetch` 流式读取兼容性 | 回退到 XHR `onprogress`；移动端降低并发 |
 | 上传进度不准确 | 实时展示客户端进度，最终结果用服务端字节数校验/修正 |

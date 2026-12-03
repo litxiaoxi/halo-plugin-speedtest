@@ -11,6 +11,7 @@ import org.springframework.web.reactive.function.server.RouterFunction;
 import org.springframework.web.reactive.function.server.RouterFunctions;
 import org.springframework.web.reactive.function.server.ServerRequest;
 import org.springframework.web.reactive.function.server.ServerResponse;
+import org.springframework.web.reactive.resource.NoResourceFoundException;
 import reactor.core.publisher.Mono;
 
 /**
@@ -35,7 +36,10 @@ public class SpeedTestPageRouter {
     private Mono<ServerResponse> publicPage(ServerRequest request) {
         return settingsService.current().flatMap(settings -> {
             if (!settings.publicEnabled()) {
-                return ServerResponse.notFound().build();
+                // Let Halo's error handler render the theme 404 page so the
+                // disabled state matches any other unknown path on the site.
+                return Mono.error(
+                    new NoResourceFoundException(request.uri(), request.uri().getPath()));
             }
             return htmlResponse(pageRenderer.publicHtml());
         });

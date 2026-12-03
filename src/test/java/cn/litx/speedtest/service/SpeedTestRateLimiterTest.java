@@ -51,6 +51,48 @@ class SpeedTestRateLimiterTest {
     }
 
     @Test
+    void consolePermitsSkipByteBudgetWithoutAffectingPublicWindow() {
+        Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+        SpeedTestRateLimiter limiter = new SpeedTestRateLimiter(clock);
+        SpeedTestSettings settings = settings(10, 1000, 100, 10);
+
+        SpeedTestRateLimiter.Permit download =
+            limiter.acquire("6.6.6.6", 900, true, settings).block();
+        assertNotNull(download);
+        assertThrows(SpeedTestRateLimitException.class,
+            () -> limiter.acquire("6.6.6.6", 200, false, settings).block());
+
+        SpeedTestRateLimiter.Permit consoleDownload =
+            limiter.acquireConsole("6.6.6.6", 50_000, true, settings).block();
+        assertNotNull(consoleDownload);
+
+        consoleDownload.release(50_000);
+        assertThrows(SpeedTestRateLimitException.class,
+            () -> limiter.acquire("6.6.6.6", 200, false, settings).block());
+    }
+
+    @Test
+    void consolePermitsSkipRequestBudget() {
+        Clock clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+        SpeedTestRateLimiter limiter = new SpeedTestRateLimiter(clock);
+        SpeedTestSettings settings = settings(10, 1000, 1, 10);
+
+        assertNotNull(limiter.acquire("7.7.7.7", 0, false, settings).block());
+        assertThrows(SpeedTestRateLimitException.class,
+            () -> limiter.acquire("7.7.7.7", 0, false, settings).block());
+
+        // A fast console test issues thousands of chunk requests; none of them
+        // may consume the public request budget or be rejected by it.
+        assertNotNull(
+            limiter.acquireConsole("7.7.7.7", 50_000, false, settings).block());
+        assertNotNull(
+            limiter.acquireConsole("7.7.7.7", 50_000, true, settings).block());
+
+        assertThrows(SpeedTestRateLimitException.class,
+            () -> limiter.acquire("7.7.7.7", 0, false, settings).block());
+    }
+
+    @Test
     void enforcesRequestBudgetAndResetsAfterWindow() {
         MutableClock clock = new MutableClock(Instant.parse("2026-01-01T00:00:00Z"));
         SpeedTestRateLimiter limiter = new SpeedTestRateLimiter(clock);

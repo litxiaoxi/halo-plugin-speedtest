@@ -1,5 +1,12 @@
 const WARMUP_MS = 1000;
 const SAMPLE_MS = 100;
+// A 100ms window is dominated by TCP bursts and browser buffering, which makes
+// the gauge jump between wildly different values. Two seconds tracks the real
+// link capacity while still reacting within a 10-second test.
+const RATE_WINDOW_MS = 2000;
+// XHR upload progress arrives in socket-buffer bursts, so uploads need a
+// wider window to settle on the real link rate.
+const UPLOAD_WINDOW_MS = 4000;
 const RANDOM_BLOCK = 64 * 1024;
 
 export class SpeedTestError extends Error {
@@ -89,18 +96,22 @@ async function measurePing(config, callbacks, signal) {
       throw new SpeedTestError("network_error", "无法连接测速服务器");
     }
 
+    // Record when the response headers arrive so reading the (empty) body does
+    // not inflate the measured round trip.
+    const elapsedMs = performance.now() - startedAt;
+
     if (!response.ok) {
       throw await responseError(response);
     }
     await response.arrayBuffer();
 
-    samples.push(performance.now() - startedAt);
+    samples.push(elapsedMs);
     callbacks.onProgress?.({
       phase: "ping",
       index: index + 1,
       total,
       progress: (index + 1) / total,
-      elapsedMs: performance.now() - startedAt,
+      elapsedMs,
     });
   }
 
@@ -131,8 +142,7 @@ async function measureDownload(config, callbacks, signal) {
     totalBytes: 0,
     warmupBytes: 0,
     warmupEnd: 0,
-    lastSampleAt: now,
-    lastSampleBytes: 0,
+    history: [],
     peakMbps: 0,
   };
 
@@ -185,12 +195,12 @@ function sampleDownload(state, callbacks, force = false) {
     state.warmupBytes = state.totalBytes;
   }
 
-  const deltaBytes = state.totalBytes - state.lastSampleBytes;
-  const deltaMs = Math.max(1, now - state.lastSampleAt);
-  const instantMbps = (deltaBytes * 8) / (deltaMs / 1000) / 1e6;
-  state.lastSampleAt = now;
-  state.lastSampleBytes = state.totalBytes;
-  state.peakMbps = Math.max(state.peakMbps, instantMbps);
+  const instantMbps = windowedMbps(
+    state.history, now, state.totalBytes, RATE_WINDOW_MS);
+  // Keep partial-window noise out of the peak shown in the chart header.
+  if (now - state.startedAt >= WARMUP_MS + RATE_WINDOW_MS) {
+    state.peakMbps = Math.max(state.peakMbps, instantMbps);
+  }
 
   callbacks.onProgress?.({
     phase: "download",
@@ -322,8 +332,7 @@ async function measureUpload(config, callbacks, signal) {
     activeBytes: 0,
     warmupTotal: 0,
     warmupEnd: 0,
-    lastSampleAt: now,
-    lastSampleTotal: 0,
+    history: [],
     peakMbps: 0,
     total() {
       return this.completedBytes + this.activeBytes;
@@ -380,12 +389,15 @@ function sampleUpload(state, callbacks, force = false) {
   }
 
   const total = state.total();
-  const deltaBytes = total - state.lastSampleTotal;
-  const deltaMs = Math.max(1, now - state.lastSampleAt);
-  const instantMbps = (deltaBytes * 8) / (deltaMs / 1000) / 1e6;
-  state.lastSampleAt = now;
-  state.lastSampleTotal = total;
-  state.peakMbps = Math.max(state.peakMbps, instantMbps);
+  // Upload progress events arrive in batches, so the rate is computed between
+  // event timestamps instead of between arbitrary 100ms ticks.
+  const instantMbps = eventWindowedMbps(state.history, UPLOAD_WINDOW_MS);
+  // XHR upload progress measures bytes handed to the socket buffer, so the
+  // first samples burst far above the line rate. Only trust the peak once the
+  // window is full.
+  if (now - state.startedAt >= WARMUP_MS + UPLOAD_WINDOW_MS) {
+    state.peakMbps = Math.max(state.peakMbps, instantMbps);
+  }
 
   callbacks.onProgress?.({
     phase: "upload",
@@ -446,6 +458,7 @@ function uploadWorker(index, config, blob, state, signal) {
         const delta = event.loaded - worker.loaded;
         worker.loaded = event.loaded;
         state.activeBytes += delta;
+        recordUploadEvent(state);
       };
       xhr.onload = () => {
         cleanup();
@@ -453,6 +466,7 @@ function uploadWorker(index, config, blob, state, signal) {
           state.activeBytes -= worker.loaded;
           worker.loaded = 0;
           state.completedBytes += uploadedBytes(xhr.responseText, blob.size);
+          recordUploadEvent(state);
           send();
         } else {
           finish(httpError(xhr.status, xhr.getResponseHeader("Retry-After")));
@@ -553,6 +567,66 @@ function httpError(status, retryAfter) {
     });
   }
   return new SpeedTestError("http_error", `服务器返回 ${status}`, { status });
+}
+
+/**
+ * Records the cumulative upload byte count at each progress event. Upload
+ * progress fires in batches, so arbitrary timer samples frequently read a
+ * stale counter and make the rate oscillate.
+ */
+function recordUploadEvent(state) {
+  const now = performance.now();
+  const bytes = state.total();
+  state.history.push({ t: now, bytes });
+  while (state.history.length > 2
+      && now - state.history[1].t > UPLOAD_WINDOW_MS) {
+    state.history.shift();
+  }
+}
+
+/**
+ * Upload rate between event timestamps. Using the newest record for the end
+ * of the window keeps both ends of the interval based on fresh byte counts.
+ */
+function eventWindowedMbps(history, windowMs) {
+  if (history.length < 2) {
+    return 0;
+  }
+  const latest = history[history.length - 1];
+  let oldest = history[0];
+  for (let index = history.length - 1; index >= 0; index -= 1) {
+    if (latest.t - history[index].t >= windowMs) {
+      oldest = history[index];
+      break;
+    }
+  }
+  const span = latest.t - oldest.t;
+  // At the start the socket buffer accepts a burst of data in a few
+  // milliseconds; a short span would report an absurd rate. Report 0 until
+  // there is at least a second of real upload progress.
+  if (span < 1000) {
+    return 0;
+  }
+  return ((latest.bytes - oldest.bytes) * 8) / (span / 1000) / 1e6;
+}
+
+/**
+ * Sliding-window throughput for the download counter, which advances
+ * continuously. Until the window has enough samples it falls back to the
+ * average since the start, which still ramps smoothly instead of exposing a
+ * noisy 100ms delta.
+ */
+function windowedMbps(history, now, bytes, windowMs) {
+  history.push({ t: now, bytes });
+  while (history.length > 2 && now - history[1].t > windowMs) {
+    history.shift();
+  }
+  const first = history[0];
+  const span = now - first.t;
+  if (span <= 0) {
+    return 0;
+  }
+  return ((bytes - first.bytes) * 8) / (span / 1000) / 1e6;
 }
 
 function median(values) {

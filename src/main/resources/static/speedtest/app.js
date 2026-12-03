@@ -1,30 +1,49 @@
-import { runSpeedTest, SpeedTestError } from "./engine.js";
+// The static assets are served with a long cache lifetime. Import the engine
+// with the same content-hash version used by the HTML so a redeployed build is
+// never masked by a cached engine.js.
+const ASSET_VERSION = document.getElementById("app").dataset.assetVersion || "dev";
+const { runSpeedTest, SpeedTestError } =
+  await import(`./engine.js?v=${encodeURIComponent(ASSET_VERSION)}`);
 
 const API_BASE = document.getElementById("app").dataset.apiBase;
-const RING_CIRCUMFERENCE = 678.584;
 const THEME_KEY = "speedtest-theme";
 const CHART_LIMIT = 80;
+
+const GAUGE = {
+  cx: 150,
+  cy: 150,
+  startAngle: 150,
+  sweep: 240,
+  tickInner: 86,
+  tickOuter: 94,
+  labelRadius: 133,
+};
+
+// Gauge scales stay divisible into quarters so the tick labels read cleanly.
+const SCALE_STEPS = [20, 40, 100, 200, 400, 1000, 2000, 4000, 10000];
+const DEFAULT_SCALE = 1000;
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 const elements = {
   page: document.getElementById("app"),
   stageLabel: document.getElementById("stage-label"),
-  stageDetail: document.getElementById("stage-detail"),
+  flowNote: document.getElementById("flow-note"),
+  gaugeMode: document.getElementById("gauge-mode"),
+  gaugeSub: document.getElementById("gauge-sub"),
   currentSpeed: document.getElementById("current-speed"),
   currentUnit: document.getElementById("current-unit"),
   currentHint: document.getElementById("current-hint"),
-  ringProgress: document.getElementById("ring-progress"),
+  gaugeProgress: document.getElementById("gauge-progress"),
+  gaugeTicks: document.getElementById("gauge-ticks"),
+  gaugeLabels: document.getElementById("gauge-labels"),
+  livePill: document.getElementById("live-pill"),
+  metricsTip: document.getElementById("metrics-tip"),
   startButton: document.getElementById("start-button"),
   cancelButton: document.getElementById("cancel-button"),
-  retryButton: document.getElementById("retry-button"),
   statusText: document.getElementById("status-text"),
   themeToggle: document.getElementById("theme-toggle"),
   chart: document.getElementById("speed-chart"),
   chartPeak: document.getElementById("chart-peak"),
-  resultCard: document.getElementById("result-card"),
-  resultDownload: document.getElementById("result-download"),
-  resultUpload: document.getElementById("result-upload"),
-  resultPing: document.getElementById("result-ping"),
-  resultJitter: document.getElementById("result-jitter"),
   metrics: {
     download: document.getElementById("metric-download"),
     upload: document.getElementById("metric-upload"),
@@ -40,14 +59,22 @@ const state = {
   controller: null,
   chart: [],
   peak: 0,
+  scale: DEFAULT_SCALE,
 };
 
 const chartContext = elements.chart.getContext("2d");
 
+initEmbed();
 initTheme();
+buildGauge();
 bindEvents();
 loadConfig();
 drawChart();
+
+function initEmbed() {
+  const embed = new URLSearchParams(window.location.search).get("embed") === "1";
+  elements.page.classList.toggle("is-embed", embed);
+}
 
 function initTheme() {
   const stored = readTheme();
@@ -105,23 +132,39 @@ async function loadConfig() {
       throw new Error("Speed test is not enabled");
     }
     state.config = { ...config, apiBase: API_BASE };
+    updateFlowNote(config);
     elements.startButton.disabled = false;
     setStatus("", false);
-    setStage("准备就绪", `单次测试约 ${config.testDurationSeconds * 2 + 2} 秒`);
+    setStage("准备就绪", "点击“开始测速”，过程约 " + (config.testDurationSeconds * 2 + 2) + " 秒");
+    setGaugeMode("等待开始");
     setSpeed("--", "Mbps", "等待开始");
   } catch (error) {
     elements.startButton.disabled = true;
     setStatus("测速功能未开启或服务器不可用，请联系站点管理员。", true);
     setStage("暂不可用", "无法读取测速配置");
+    setGaugeMode("暂不可用");
+  }
+}
+
+function updateFlowNote(config) {
+  const duration = Number(config.testDurationSeconds) || 10;
+  if (elements.flowNote) {
+    elements.flowNote.textContent =
+      `下载、上传各 ${duration} 秒，整体约 ${duration * 2 + 2} 秒；结果不保存，刷新页面即丢弃。`;
   }
 }
 
 function bindEvents() {
   elements.startButton.addEventListener("click", startTest);
-  elements.retryButton.addEventListener("click", startTest);
   elements.cancelButton.addEventListener("click", cancelTest);
   elements.themeToggle.addEventListener("click", toggleTheme);
   window.addEventListener("resize", drawChart);
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.running) {
+      cancelTest();
+    }
+  });
 
   document.addEventListener("visibilitychange", () => {
     if (state.running && document.hidden) {
@@ -142,14 +185,15 @@ async function startTest() {
   state.peak = 0;
 
   resetMetrics();
-  elements.resultCard.hidden = true;
   elements.startButton.disabled = true;
   elements.startButton.textContent = "测速中…";
   elements.cancelButton.hidden = false;
+  elements.livePill.hidden = false;
   elements.page.classList.add("is-running");
   setStatus("测试进行中，请保持页面在前台。", false);
-  setStage("准备中", "正在建立连接");
-  setRing(0);
+  setGaugeMode("准备中");
+  setGaugeScale(DEFAULT_SCALE);
+  setGaugeRatio(0);
   setSpeed("--", "Mbps", "准备中");
   setActiveMetric(null);
   drawChart();
@@ -170,6 +214,7 @@ async function startTest() {
   } finally {
     state.running = false;
     state.controller = null;
+    elements.livePill.hidden = true;
     elements.page.classList.remove("is-running");
     elements.cancelButton.hidden = true;
     elements.startButton.disabled = false;
@@ -186,9 +231,10 @@ function cancelTest() {
 function handlePhase(phase) {
   if (phase === "ping") {
     setStage("延迟测试", "正在测量往返延迟与抖动");
-    setActiveMetric("ping");
-    setRing(0);
+    setGaugeMode("延迟测试");
+    setGaugeRatio(0);
     setSpeed("--", "ms", "采样中");
+    setActiveMetric("ping");
     return;
   }
 
@@ -196,9 +242,11 @@ function handlePhase(phase) {
     state.chart = [];
     state.peak = 0;
     setStage("下载测试", "正在测量从服务器到浏览器的速度");
+    setGaugeMode("下载速度");
+    setGaugeScale(DEFAULT_SCALE);
+    setGaugeRatio(0);
+    setSpeed("0.00", "Mbps", "实时下载");
     setActiveMetric("download");
-    setRing(0);
-    setSpeed("0.0", "Mbps", "实时下载");
     updatePeak();
     drawChart();
     return;
@@ -208,9 +256,11 @@ function handlePhase(phase) {
     state.chart = [];
     state.peak = 0;
     setStage("上传测试", "正在测量从浏览器到服务器的速度");
+    setGaugeMode("上传速度");
+    setGaugeScale(DEFAULT_SCALE);
+    setGaugeRatio(0);
+    setSpeed("0.00", "Mbps", "实时上传");
     setActiveMetric("upload");
-    setRing(0);
-    setSpeed("0.0", "Mbps", "实时上传");
     updatePeak();
     drawChart();
     return;
@@ -218,25 +268,31 @@ function handlePhase(phase) {
 
   if (phase === "complete") {
     setActiveMetric(null);
-    setRing(1);
   }
 }
 
 function handleProgress(progress) {
   if (progress.phase === "ping") {
-    setRing(progress.progress);
-    setSpeed(String(Math.round(progress.elapsedMs)), "ms", `第 ${progress.index}/${progress.total} 次`);
+    setSpeed(String(Math.round(progress.elapsedMs)), "ms",
+      `第 ${progress.index}/${progress.total} 次`);
     elements.metrics.ping.textContent = formatNumber(progress.elapsedMs);
     return;
   }
 
   if (progress.phase === "download" || progress.phase === "upload") {
-    setRing(progress.progress);
-    setSpeed(formatNumber(progress.instantMbps, 1), "Mbps",
-      progress.phase === "download" ? "实时下载" : "实时上传");
-    elements.metrics[progress.phase].textContent = formatNumber(progress.instantMbps, 1);
+    const instant = Math.max(0, progress.instantMbps || 0);
     state.peak = Math.max(state.peak, progress.peakMbps || 0);
-    pushChart(progress.instantMbps);
+
+    const nextScale = scaleForSpeed(Math.max(state.peak, instant));
+    if (nextScale !== state.scale) {
+      setGaugeScale(nextScale);
+    }
+    setGaugeRatio(gaugeAmount(instant, state.scale));
+
+    setSpeed(formatSpeed(instant), "Mbps",
+      progress.phase === "download" ? "实时下载" : "实时上传");
+    elements.metrics[progress.phase].textContent = formatNumber(instant, 1);
+    pushChart(instant);
     updatePeak();
   }
 }
@@ -246,30 +302,19 @@ function handleMetric(name, value) {
     return;
   }
   elements.metrics[name].textContent = formatNumber(value, 1);
-  if (name === "download") {
-    elements.currentSpeed.textContent = formatNumber(value, 1);
-    elements.currentUnit.textContent = "Mbps";
-    elements.currentHint.textContent = "下载完成";
-  }
-  if (name === "upload") {
-    elements.currentSpeed.textContent = formatNumber(value, 1);
-    elements.currentUnit.textContent = "Mbps";
-    elements.currentHint.textContent = "上传完成";
-  }
 }
 
 function handleComplete(result) {
   state.completed = true;
+  const scale = scaleForSpeed(Math.max(result.download, 0));
+  setGaugeScale(scale);
+  setGaugeRatio(gaugeAmount(result.download, scale));
+  setSpeed(formatSpeed(result.download), "Mbps", "下载结果");
   setStage("测试完成", "结果已生成，可再次测试");
+  setGaugeMode("测试完成",
+    `下载 ${formatSpeed(result.download)} · 上传 ${formatSpeed(result.upload)} Mbps`);
   setStatus("测试完成。结果受网络环境、代理和浏览器并发影响，仅供参考。", false);
   setActiveMetric(null);
-  setRing(1);
-  setSpeed(formatNumber(result.download, 1), "Mbps", "下载");
-  elements.resultDownload.textContent = formatNumber(result.download, 1);
-  elements.resultUpload.textContent = formatNumber(result.upload, 1);
-  elements.resultPing.textContent = formatNumber(result.ping, 1);
-  elements.resultJitter.textContent = formatNumber(result.jitter, 1);
-  elements.resultCard.hidden = false;
   elements.cancelButton.hidden = true;
   elements.startButton.disabled = false;
   elements.startButton.textContent = "重新测速";
@@ -279,15 +324,18 @@ function handleError(error) {
   const message = errorMessage(error);
   setStatus(message, error.code !== "cancelled");
   setActiveMetric(null);
+  setGaugeRatio(0);
   elements.page.classList.remove("is-running");
 
   if (error.code === "cancelled") {
     setStage("已取消", "可以重新开始测试");
+    setGaugeMode("已取消");
     setSpeed("--", "Mbps", "已取消");
     return;
   }
 
   setStage("测试失败", "请检查网络后重试");
+  setGaugeMode("测试失败");
   setSpeed("--", "Mbps", "失败");
 }
 
@@ -324,7 +372,15 @@ function resetMetrics() {
 
 function setStage(kicker, detail) {
   elements.stageLabel.textContent = kicker;
-  elements.stageDetail.textContent = detail;
+  elements.gaugeSub.textContent = detail;
+  elements.metricsTip.textContent = kicker;
+}
+
+function setGaugeMode(title, sub) {
+  elements.gaugeMode.textContent = title;
+  if (sub !== undefined) {
+    elements.gaugeSub.textContent = sub;
+  }
 }
 
 function setSpeed(value, unit, hint) {
@@ -338,16 +394,85 @@ function setStatus(text, isError) {
   elements.statusText.classList.toggle("is-error", Boolean(isError));
 }
 
-function setRing(progress) {
-  const value = Math.max(0, Math.min(1, Number(progress) || 0));
-  elements.ringProgress.style.strokeDashoffset = String(
-    RING_CIRCUMFERENCE * (1 - value)
-  );
+function polarPoint(radius, fraction) {
+  const angle = (GAUGE.startAngle + GAUGE.sweep * fraction) * Math.PI / 180;
+  return [
+    GAUGE.cx + radius * Math.cos(angle),
+    GAUGE.cy + radius * Math.sin(angle),
+  ];
+}
+
+function buildGauge() {
+  const ticks = document.createDocumentFragment();
+  for (let index = 0; index <= 20; index += 1) {
+    const fraction = index / 20;
+    const [x1, y1] = polarPoint(GAUGE.tickInner, fraction);
+    const [x2, y2] = polarPoint(GAUGE.tickOuter, fraction);
+    const line = document.createElementNS(SVG_NS, "line");
+    line.setAttribute("x1", x1.toFixed(2));
+    line.setAttribute("y1", y1.toFixed(2));
+    line.setAttribute("x2", x2.toFixed(2));
+    line.setAttribute("y2", y2.toFixed(2));
+    if (index % 5 === 0) {
+      line.setAttribute("class", "is-major");
+    }
+    ticks.appendChild(line);
+  }
+  elements.gaugeTicks.replaceChildren(ticks);
+  setGaugeScale(state.scale);
+  setGaugeRatio(0);
+}
+
+function setGaugeScale(scale) {
+  state.scale = scale;
+  const labels = document.createDocumentFragment();
+  [0, 0.25, 0.5, 0.75, 1].forEach((fraction) => {
+    const [x, y] = polarPoint(GAUGE.labelRadius, fraction);
+    const text = document.createElementNS(SVG_NS, "text");
+    text.setAttribute("x", x.toFixed(2));
+    text.setAttribute("y", y.toFixed(2));
+    text.setAttribute("text-anchor", "middle");
+    text.setAttribute("dominant-baseline", "middle");
+    text.textContent = formatScale(scale * fraction);
+    labels.appendChild(text);
+  });
+  elements.gaugeLabels.replaceChildren(labels);
+}
+
+function setGaugeRatio(ratio) {
+  const value = Math.max(0, Math.min(1, Number(ratio) || 0));
+  elements.gaugeProgress.style.strokeDashoffset = String(100 * (1 - value));
+  // A zero-length dash still paints the round cap as a stray dot.
+  elements.gaugeProgress.style.opacity = value > 0 ? "1" : "0";
+}
+
+function scaleForSpeed(speed) {
+  const target = Math.max(SCALE_STEPS[0], (Number(speed) || 0) * 1.06);
+  return SCALE_STEPS.find((step) => step >= target)
+    ?? SCALE_STEPS[SCALE_STEPS.length - 1];
+}
+
+function gaugeAmount(speed, scale) {
+  const ratio = Math.min(1, Math.max(0, (Number(speed) || 0) / scale));
+  // Compressing the ratio keeps low speeds readable without pinning the
+  // needle on every fast connection.
+  return Math.pow(ratio, 0.6);
+}
+
+function formatScale(value) {
+  if (value >= 1000) {
+    const thousands = value / 1000;
+    return `${Number.isInteger(thousands) ? thousands : thousands.toFixed(1)}k`;
+  }
+  return String(Math.round(value));
 }
 
 function setActiveMetric(name) {
-  document.querySelectorAll(".st-metric").forEach((element) => {
+  document.querySelectorAll(".st-stat").forEach((element) => {
     element.classList.toggle("is-active", element.dataset.metric === name);
+  });
+  document.querySelectorAll(".st-step").forEach((element) => {
+    element.classList.toggle("is-active", element.dataset.step === name);
   });
 }
 
@@ -423,7 +548,11 @@ function drawChart() {
     return;
   }
 
-  const maxValue = Math.max(10, state.peak * 1.15);
+  // The reported peak stays 0 until the smoothing window fills, but the chart
+  // already holds warm-up samples. Scale against both so those samples are not
+  // clamped to the top edge.
+  const dataPeak = state.chart.reduce((max, value) => Math.max(max, value), 0);
+  const maxValue = Math.max(10, state.peak, dataPeak) * 1.15;
   const step = innerWidth / Math.max(1, state.chart.length - 1);
   const points = state.chart.map((value, index) => {
     const x = padding.left + step * index;
@@ -453,7 +582,7 @@ function drawChart() {
     }
   });
   context.strokeStyle = colors.accent;
-  context.lineWidth = 2;
+  context.lineWidth = 2.2;
   context.lineJoin = "round";
   context.lineCap = "round";
   context.stroke();
@@ -461,14 +590,15 @@ function drawChart() {
 
 function readChartColors() {
   const styles = getComputedStyle(document.documentElement);
-  const accent = styles.getPropertyValue("--st-accent").trim() || "#22d3ee";
-  const muted = styles.getPropertyValue("--st-muted").trim() || "#8b9bb4";
-  const border = styles.getPropertyValue("--st-border").trim() || "rgba(148,163,184,0.16)";
+  const accent = styles.getPropertyValue("--st-accent").trim() || "#2563eb";
+  const muted = styles.getPropertyValue("--st-faint").trim() || "#94a3b8";
+  const grid = styles.getPropertyValue("--st-chart-grid").trim()
+    || "rgba(15,23,42,0.06)";
   return {
     accent,
     muted,
-    grid: border,
-    fillTop: withAlpha(accent, 0.24),
+    grid,
+    fillTop: withAlpha(accent, 0.20),
     fillBottom: withAlpha(accent, 0),
   };
 }
@@ -488,6 +618,20 @@ function withAlpha(color, alpha) {
     }
   }
   return color;
+}
+
+function formatSpeed(value) {
+  const number = Number(value);
+  if (!Number.isFinite(number)) {
+    return "--";
+  }
+  if (number < 10) {
+    return number.toFixed(2);
+  }
+  if (number < 100) {
+    return number.toFixed(1);
+  }
+  return String(Math.round(number));
 }
 
 function formatNumber(value, digits = 1) {

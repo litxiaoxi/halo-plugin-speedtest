@@ -65,7 +65,7 @@ public class SpeedTestApiHandler {
                 return notFound();
             }
             String ip = ClientIpResolver.resolve(request);
-            return rateLimiter.acquire(ip, 0, false, settings)
+            return acquirePermit(ip, 0, false, settings, publicOnly)
                 .then(ServerResponse.noContent()
                     .header(HttpHeaders.CACHE_CONTROL, NO_STORE)
                     .build())
@@ -87,7 +87,7 @@ public class SpeedTestApiHandler {
             }
 
             String ip = ClientIpResolver.resolve(request);
-            return rateLimiter.acquire(ip, bytes, true, settings)
+            return acquirePermit(ip, bytes, true, settings, publicOnly)
                 .flatMap(permit -> {
                     DataBufferFactory factory =
                         request.exchange().getResponse().bufferFactory();
@@ -125,7 +125,7 @@ public class SpeedTestApiHandler {
                 : settings.maxUploadBytes();
             String ip = ClientIpResolver.resolve(request);
 
-            return rateLimiter.acquire(ip, reservation, true, settings)
+            return acquirePermit(ip, reservation, true, settings, publicOnly)
                 .flatMap(permit -> {
                     AtomicLong received = new AtomicLong();
                     long startedAt = System.nanoTime();
@@ -162,6 +162,22 @@ public class SpeedTestApiHandler {
                 .onErrorResume(SpeedTestPayloadTooLargeException.class,
                     error -> payloadTooLarge());
         });
+    }
+
+    /**
+     * Public requests consume request and byte budgets. Console requests come
+     * from an authenticated administrator and only share stream limits.
+     */
+    private Mono<SpeedTestRateLimiter.Permit> acquirePermit(
+        String ip,
+        long estimatedBytes,
+        boolean stream,
+        SpeedTestSettings settings,
+        boolean publicOnly
+    ) {
+        return publicOnly
+            ? rateLimiter.acquire(ip, estimatedBytes, stream, settings)
+            : rateLimiter.acquireConsole(ip, estimatedBytes, stream, settings);
     }
 
     private long parseDownloadBytes(

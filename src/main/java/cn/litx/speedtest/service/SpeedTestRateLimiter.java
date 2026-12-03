@@ -18,9 +18,11 @@ import reactor.core.scheduler.Schedulers;
 /**
  * In-memory rate limiter for public speed test endpoints.
  *
- * <p>Three dimensions are enforced: concurrent streams per IP, bytes per
- * minute per IP and requests per minute per IP. A global stream cap protects
- * the whole instance. This state is intentionally local to one Halo instance;
+ * <p>Three dimensions are enforced for public traffic: concurrent streams per
+ * IP, bytes per minute per IP and requests per minute per IP. A global stream
+ * cap protects the whole instance. Authenticated console traffic only shares
+ * the stream caps, so an administrator's own high-bandwidth test cannot rate
+ * limit itself. This state is intentionally local to one Halo instance;
  * multi-instance deployments should add proxy/WAF level limiting.</p>
  */
 @Slf4j
@@ -70,14 +72,33 @@ public class SpeedTestRateLimiter {
         boolean stream,
         SpeedTestSettings settings
     ) {
-        return Mono.fromSupplier(() -> acquireInternal(ip, estimatedBytes, stream, settings));
+        return Mono.fromSupplier(
+            () -> acquireInternal(ip, estimatedBytes, stream, settings, true, true));
+    }
+
+    /**
+     * Acquires a permit for authenticated console traffic. Both the per-IP
+     * request budget and byte budget are skipped, because a single fast test
+     * can legitimately issue thousands of chunk requests. Concurrency limits
+     * and the global stream cap still apply.
+     */
+    public Mono<Permit> acquireConsole(
+        String ip,
+        long estimatedBytes,
+        boolean stream,
+        SpeedTestSettings settings
+    ) {
+        return Mono.fromSupplier(
+            () -> acquireInternal(ip, estimatedBytes, stream, settings, false, false));
     }
 
     private Permit acquireInternal(
         String ip,
         long estimatedBytes,
         boolean stream,
-        SpeedTestSettings settings
+        SpeedTestSettings settings,
+        boolean meterRequests,
+        boolean meterBytes
     ) {
         long now = clock.millis();
         IpWindow window = windows.computeIfAbsent(ip, key -> new IpWindow(now));
@@ -91,20 +112,26 @@ public class SpeedTestRateLimiter {
             if (stream && window.activeStreams >= settings.maxConcurrentPerIp()) {
                 throw new SpeedTestRateLimitException(1);
             }
-            if (window.requests + 1 > settings.maxRequestsPerMinutePerIp()) {
+            if (meterRequests
+                && window.requests + 1 > settings.maxRequestsPerMinutePerIp()) {
                 throw new SpeedTestRateLimitException(retryAfterSeconds(window, now));
             }
-            if (window.bytes + estimatedBytes > settings.maxBytesPerMinutePerIp()) {
+            if (meterBytes
+                && window.bytes + estimatedBytes > settings.maxBytesPerMinutePerIp()) {
                 throw new SpeedTestRateLimitException(retryAfterSeconds(window, now));
             }
 
-            window.requests++;
-            window.bytes += estimatedBytes;
+            if (meterRequests) {
+                window.requests++;
+            }
+            if (meterBytes) {
+                window.bytes += estimatedBytes;
+            }
             if (stream) {
                 window.activeStreams++;
                 globalStreams.incrementAndGet();
             }
-            return new Permit(window, estimatedBytes, stream);
+            return new Permit(window, estimatedBytes, stream, meterBytes);
         }
     }
 
@@ -153,12 +180,19 @@ public class SpeedTestRateLimiter {
         private final IpWindow window;
         private final long reservedBytes;
         private final boolean stream;
+        private final boolean meterBytes;
         private final AtomicBoolean released = new AtomicBoolean();
 
-        private Permit(IpWindow window, long reservedBytes, boolean stream) {
+        private Permit(
+            IpWindow window,
+            long reservedBytes,
+            boolean stream,
+            boolean meterBytes
+        ) {
             this.window = window;
             this.reservedBytes = reservedBytes;
             this.stream = stream;
+            this.meterBytes = meterBytes;
         }
 
         public void release() {
@@ -170,7 +204,7 @@ public class SpeedTestRateLimiter {
                 return;
             }
             synchronized (window) {
-                if (actualBytes != reservedBytes) {
+                if (meterBytes && actualBytes != reservedBytes) {
                     window.bytes += actualBytes - reservedBytes;
                 }
                 if (stream) {

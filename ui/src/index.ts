@@ -1,6 +1,6 @@
 import { definePlugin } from '@halo-dev/ui-shared'
-import { IconPlug } from '@halo-dev/components'
 import { markRaw } from 'vue'
+import SpeedtestIcon from './icons/SpeedtestIcon.vue'
 
 export default definePlugin({
   components: {},
@@ -17,9 +17,10 @@ export default definePlugin({
           permissions: ['plugin:speedtest:view'],
           menu: {
             name: '网络测速',
-            group: 'system',
-            icon: markRaw(IconPlug),
-            priority: 10,
+            group: 'tool',
+            icon: markRaw(SpeedtestIcon),
+            priority: 0,
+            mobile: true,
           },
         },
       },

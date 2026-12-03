@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="网络测速">
+  <defs>
+    <linearGradient id="f-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2563eb"/>
+      <stop offset="1" stop-color="#4f46e5"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="url(#f-bg)"/>
+  <path d="M16 44a16 16 0 1 1 32 0" fill="none" stroke="#fff" stroke-opacity="0.42" stroke-width="4.5" stroke-linecap="round"/>
+  <path d="M16 44a16 16 0 0 1 22.6-14.8" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round"/>
+  <circle cx="32" cy="44" r="3.6" fill="#fff"/>
+  <path d="M32 44l9.5-13.2" stroke="#fff" stroke-width="3.6" stroke-linecap="round"/>
+</svg>

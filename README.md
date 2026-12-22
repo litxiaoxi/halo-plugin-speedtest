@@ -51,7 +51,7 @@
 client_max_body_size 32m;
 
 location /apis/api.speedtest.litx.cn/ {
-    proxy_pass http://127.0.0.1:8098;
+    proxy_pass http://127.0.0.1:8090;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
@@ -67,7 +67,7 @@ location /apis/api.speedtest.litx.cn/ {
 }
 
 location = /speedtest {
-    proxy_pass http://127.0.0.1:8098;
+    proxy_pass http://127.0.0.1:8090;
     proxy_buffering off;
 }
 ```

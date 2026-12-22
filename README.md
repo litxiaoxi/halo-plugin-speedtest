@@ -81,10 +81,7 @@ location = /speedtest {
 ## 开发
 
 ```bash
-# 确保 JAVA_HOME 指向 JDK 21（Windows Git Bash 示例）
-export JAVA_HOME="D:/Develop/jdk/jdk-21"
-
-# 启动开发用 Halo（需要 Docker），端口固定为 8098
+# 启动开发用 Halo
 ./gradlew haloServer
 
 # 重新加载插件
@@ -98,8 +95,6 @@ cd ui
 pnpm install
 pnpm build
 ```
-
-开发环境 Halo 访问地址：`http://localhost:8098`，管理员 `admin` / `admin123`。
 
 - Java 包名：`cn.litx.speedtest`
 - 插件名：`plugin-speedtest`

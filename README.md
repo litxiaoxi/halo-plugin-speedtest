@@ -116,15 +116,7 @@ src/main/java/cn/litx/speedtest/   Java 后端
 src/main/resources/extensions/      Setting / Role / ReverseProxy
 src/main/resources/static/speedtest 独立公共页 HTML/CSS/JS
 ui/                                 Halo 控制台 Vue 插件
-docs/requirements.md                需求文档
-docs/architecture.md                技术架构
 ```
-
-## 文档
-
-- [需求文档](./docs/requirements.md)
-- [技术架构](./docs/architecture.md)
-- [验证记录](./docs/verification.md)
 
 ## 许可证
 

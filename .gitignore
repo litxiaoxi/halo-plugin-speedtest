@@ -48,9 +48,7 @@ nbdist/
 ### VSCode
 *.project
 *.factorypath
-.vscode/*
-!.vscode/extensions.json
-!.vscode/settings.json
+.vscode/
 
 ### Compiled class file
 *.class
@@ -83,8 +81,3 @@ application-local.properties
 /ui/build/
 /workplace/
 /src/main/resources/ui/
-
-# Local Halo development runtime
-/dev/halo/
-/dev/*.log
-/dev/*.cookies
